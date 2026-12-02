@@ -50,7 +50,7 @@ async function newSession({ guildId, userId, interactionId, game, bet, state, ch
       request: { sessionId, userId, game, bet },
       execution: {
         legs: [{ userId, inc: { wallet: -bet }, set: { activeCasinoSessionId: sessionId, casinoReservedPayout: reservedPayout, lastCasinoAt: new Date(now) }, guards: {
-          wallet: { $gte: bet, $lte: walletLimit + bet - reservedPayout },
+          wallet: { $gte: -MAX_BALANCE + bet, $lte: walletLimit + bet - reservedPayout },
           activeCasinoSessionId: { $in: [null, ''] },
           ...(guardAnd.length ? { $and: guardAnd } : {}),
         }, failure: 'A carteira não cobre a aposta, o limite de perdas ou o espaço de pagamento reservado.' }],

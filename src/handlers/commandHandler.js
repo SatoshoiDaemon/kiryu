@@ -17,6 +17,7 @@ const { handleTradeInteraction } = require('../modules/tradeInteractions');
 const { handleAuctionInteraction } = require('../modules/auctionInteractions');
 const { handleGameRoomInteraction } = require('../modules/gameRoomInteractions');
 const legacyPrefixCommands = require('../modules/legacyPrefixCommands');
+const { DICE_EXPRESSION } = require('../modules/dice');
 
 async function processInteraction(interaction, client) {
   if (interaction.isChatInputCommand()) {
@@ -109,19 +110,28 @@ async function handleInteraction(interaction, client) {
 }
 
 async function handlePrefixMessage(message, client) {
-  if (message.author.bot || !message.guild || !message.content.startsWith(client.config.prefix)) return;
+  if (message.author.bot || !message.guild) return false;
+  const plainText = String(message.content || '').trim();
+  if (DICE_EXPRESSION.test(plainText)) {
+    const dice = client.commands.get('dice');
+    if (!dice?.executePrefix) return false;
+    await dice.executePrefix(message, [plainText], client);
+    return 'dice';
+  }
+  if (!message.content.startsWith(client.config.prefix)) return false;
   const content = message.content.slice(client.config.prefix.length).trim();
-  if (!content) return;
+  if (!content) return false;
   const [name, ...args] = content.split(/\s+/);
   const command = client.commands.get(name.toLowerCase());
   const executePrefix = command?.executePrefix || legacyPrefixCommands[name.toLowerCase()];
-  if (!executePrefix) return;
+  if (!executePrefix) return false;
   try {
     await executePrefix(message, args, client);
   } catch (error) {
     logger.error('Falha ao executar comando de texto ' + name.toLowerCase() + ' (' + errorDetails(error) + ').');
     await replyMessageV2(message, say('error')).catch(() => {});
   }
+  return true;
 }
 
 module.exports = { handleInteraction, handlePrefixMessage };

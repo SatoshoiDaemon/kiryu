@@ -206,7 +206,11 @@ function inventoryDetailContainer(entry, ownerId, userId, page = 0, filter = 'al
 
 function walletContainer(user, account, ownerId, allowControls = true) {
   const total = BigInt(account.wallet || 0) + BigInt(account.bank || 0);
-  const text = ['# Bolsa de ' + user.username, 'Os Fragmentos circulam por toda Eternity.', 'Em mãos: **' + formatFragments(account.wallet) + '** · No banco: **' + formatFragments(account.bank) + '** · Patrimônio: **' + formatFragments(total) + '**'].join('\n');
+  const wallet = Number(account.wallet || 0);
+  const walletLabel = wallet < 0
+    ? 'Dívida na carteira: **' + formatFragments(Math.abs(wallet)) + '**'
+    : 'Em mãos: **' + formatFragments(wallet) + '**';
+  const text = ['# Bolsa de ' + user.username, 'Os Fragmentos circulam por toda Eternity.', walletLabel + ' · No banco: **' + formatFragments(account.bank) + '** · Patrimônio: **' + formatFragments(total) + '**'].join('\n');
   const rows = allowControls ? [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('econ:wallet:inventory:' + ownerId).setLabel('Abrir inventário').setStyle(ButtonStyle.Primary),

@@ -202,6 +202,19 @@ function walletCapacityGuard(limit, credit = 0) {
   ] } };
 }
 
+function matchingRoleMultiplier(roleIds, multipliers) {
+  const roles = new Set((Array.isArray(roleIds) ? roleIds : []).map(String));
+  return (multipliers || []).reduce((highest, entry) => (
+    roles.has(String(entry.roleId)) ? Math.max(highest, Number(entry.multiplier) || 1) : highest
+  ), 1);
+}
+
+function scaledReward(amount, multiplier, label) {
+  const result = Math.floor(Number(amount) * Number(multiplier));
+  if (!Number.isSafeInteger(result) || result < 0) throw new EconomyError('O multiplicador configurado excede o limite seguro para ' + label + '.');
+  return result;
+}
+
 function assertCasinoChannel(settings, channelId) {
   const allowed = settings?.casino?.allowedChannelIds || [];
   if (allowed.length && !allowed.includes(String(channelId || ''))) throw new EconomyError('O cassino só está disponível nos canais configurados pela equipe.');
@@ -444,7 +457,7 @@ async function playCasino({ guildId, userId, game, amount, choice, numbers, rand
       request: { userId, game, amount, choice, numbers: numbers || null },
       execution: {
         legs: [{ userId, guards: {
-          wallet: { $gte: amount, ...(result.net > 0 ? { $lte: limits.wallet - result.net } : {}) },
+          wallet: { $gte: -MAX_BALANCE - Math.min(0, result.net), ...(result.net > 0 ? { $lte: limits.wallet - result.net } : {}) },
           activeCasinoSessionId: { $in: [null, ''] },
           ...(result.net > 0 ? walletCapacityGuard(limits.wallet, result.net) : {}),
           ...(checks.length ? { $and: checks } : {}),
@@ -463,7 +476,7 @@ async function playCasino({ guildId, userId, game, amount, choice, numbers, rand
     return { ...saved, amount, account, duplicate: Boolean(committed.duplicate) };
   }
   await ensureAccount(guildId, userId);
-  const query = { guildId, userId, wallet: { $gte: amount }, activeCasinoSessionId: { $in: [null, ''] } };
+  const query = { guildId, userId, wallet: { $gte: -MAX_BALANCE - Math.min(0, result.net) }, activeCasinoSessionId: { $in: [null, ''] } };
   if (result.net > 0) query.wallet.$lte = limits.wallet - result.net;
   const account = await EconomyAccount.findOneAndUpdate(query, { $inc: { wallet: result.net } }, { returnDocument: 'after' });
   if (!account) throw new EconomyError('A aposta precisa caber na sua carteira atual. Confira seu saldo e tente novamente.');
@@ -485,10 +498,12 @@ async function convertOrbes({ guildId, userId, source, amount, actorId = userId 
   return { account: account.toObject ? account.toObject() : account, conversion };
 }
 
-async function claimWork({ guildId, userId, now = Date.now(), random = crypto.randomInt }) {
+async function claimWork({ guildId, userId, roleIds = [], now = Date.now(), random = crypto.randomInt }) {
   const settings = await getSettings(guildId);
   if (settings.work?.enabled === false) throw new EconomyError('O trabalho está pausado pela equipe.');
-  const reward = random(settings.work.min, settings.work.max + 1);
+  const baseReward = random(settings.work.min, settings.work.max + 1);
+  const roleMultiplier = matchingRoleMultiplier(roleIds, settings.roleEconomy?.workMultipliers);
+  const reward = scaledReward(baseReward, roleMultiplier, 'o trabalho');
   const limits = economyLimits(settings);
   await ensureAccount(guildId, userId);
   const cutoff = new Date(now - settings.work.cooldownMs);
@@ -504,7 +519,7 @@ async function claimWork({ guildId, userId, now = Date.now(), random = crypto.ra
     throw new EconomyError('Não foi possível creditar a recompensa por causa do limite de saldo.');
   }
   await auditAfterAccountUpdate({ guildId, actorId: userId, userId, operation: 'work_reward', currency: 'fragments', amount: reward, walletDelta: reward });
-  return { account: account.toObject ? account.toObject() : account, reward, settings };
+  return { account: account.toObject ? account.toObject() : account, reward, baseReward, roleMultiplier, settings };
 }
 
 async function claimAdventure({ guildId, userId, now = Date.now(), random = crypto.randomInt }) {
@@ -540,8 +555,7 @@ async function claimCrime({ guildId, userId, now = Date.now(), random = crypto.r
   const failed = random(0, 100) < rule.failChancePercent;
   const amount = failed ? random(rule.fineMin, rule.fineMax + 1) : random(rule.min, rule.max + 1);
   await ensureAccount(guildId, userId);
-  const current = await EconomyAccount.findOne({ guildId, userId }).lean();
-  const fine = failed ? Math.min(amount, Number(current?.wallet || 0)) : amount;
+  const fine = failed ? amount : 0;
   const delta = failed ? -fine : amount;
   const cutoff = new Date(now - rule.cooldownMs);
   const walletLimit = Math.min(MAX_BALANCE, Number(settings?.economy?.walletLimit) || MAX_BALANCE);
@@ -549,7 +563,7 @@ async function claimCrime({ guildId, userId, now = Date.now(), random = crypto.r
     {
       guildId, userId,
       $or: [{ lastCrimeAt: null }, { lastCrimeAt: { $exists: false } }, { lastCrimeAt: { $lte: cutoff } }],
-      wallet: failed ? { $gte: fine } : { $lte: walletLimit - amount },
+      wallet: failed ? { $gte: -MAX_BALANCE + fine } : { $lte: walletLimit - amount },
       ...(!failed ? walletCapacityGuard(walletLimit, amount) : {}),
     },
     { $inc: { wallet: delta }, $set: { lastCrimeAt: new Date(now) } },
@@ -563,6 +577,69 @@ async function claimCrime({ guildId, userId, now = Date.now(), random = crypto.r
   }
   await auditAfterAccountUpdate({ guildId, actorId: userId, userId, operation: failed ? 'crime_failed' : 'crime_reward', currency: 'fragments', amount: failed ? fine : amount, walletDelta: delta, details: { success: !failed, collectedAt: new Date(now) } });
   return { account: account.toObject ? account.toObject() : account, success: !failed, reward: failed ? 0 : amount, fine: failed ? fine : 0, settings };
+}
+
+function robberySuccessChance(thiefWallet, targetWallet, amount) {
+  const thief = Number(thiefWallet) || 0;
+  const target = Math.max(0, Number(targetWallet) || 0);
+  const balanceEdge = (thief - target) / (Math.abs(thief) + target + 1000);
+  const attemptShare = Math.min(1, Number(amount) / Math.max(1, target));
+  return Math.max(0.15, Math.min(0.85, 0.6 + 0.25 * balanceEdge - 0.15 * attemptShare));
+}
+
+async function attemptRobbery({ guildId, thiefId, targetId, amount, targetRoleIds = [], interactionId = null, now = Date.now(), random = crypto.randomInt }) {
+  assertAmount(amount, 'Valor tentado', { min: 1, max: MAX_BALANCE });
+  if (!targetId || thiefId === targetId) throw new EconomyError('Escolha outro membro como alvo.');
+  const [settings, thief, target] = await Promise.all([
+    getSettings(guildId), getAccount(guildId, thiefId), getAccount(guildId, targetId),
+  ]);
+  const immuneRoles = new Set((settings.roleEconomy?.robberyImmuneRoleIds || []).map(String));
+  if (targetRoleIds.some((roleId) => immuneRoles.has(String(roleId)))) throw new EconomyError('Esse membro tem um cargo protegido contra roubos.');
+  if (Number(target.wallet) <= 0) throw new EconomyError('Esse membro não tem Fragmentos na carteira para roubar.');
+  if (amount > target.wallet) throw new EconomyError('O valor tentado não pode superar a carteira atual do alvo.');
+  const cooldownMs = 60 * 60_000;
+  const wait = remainingMs(thief.lastRobAt, cooldownMs, now);
+  if (wait) throw new EconomyError('Espere **' + formatDuration(wait) + '** antes de tentar outro roubo.', { remainingMs: wait });
+
+  const chance = robberySuccessChance(thief.wallet, target.wallet, amount);
+  const chancePercent = Math.round(chance * 100);
+  const succeeded = random(0, 100) < chancePercent;
+  const fine = succeeded ? 0 : Math.max(1, Math.ceil(amount * (0.2 + (1 - chance) * 0.3)));
+  const limits = economyLimits(settings);
+  const cooldownGuard = { $or: [
+    { lastRobAt: null }, { lastRobAt: { $exists: false } },
+    { lastRobAt: { $lte: new Date(now - cooldownMs) } },
+  ] };
+  const result = { succeeded, amount: succeeded ? amount : 0, attemptedAmount: amount, fine, chancePercent, targetId };
+  const execution = succeeded ? {
+    legs: [
+      { userId: targetId, inc: { wallet: -amount }, guards: { wallet: { $gte: amount } }, failure: 'A carteira do alvo mudou; tente novamente com outro valor.' },
+      { userId: thiefId, inc: { wallet: amount }, set: { lastRobAt: new Date(now) }, guards: {
+        wallet: { $lte: limits.wallet - amount }, ...walletCapacityGuard(limits.wallet, amount), ...cooldownGuard,
+      }, failure: 'O limite da carteira impede receber esse valor; nada foi roubado.' },
+    ],
+    compensation: { userId: targetId, inc: { wallet: amount }, guards: { wallet: { $lte: MAX_BALANCE - amount } } },
+    transactions: [
+      { guildId, actorId: thiefId, userId: targetId, operation: 'robbery_victim', currency: 'fragments', amount, walletDelta: -amount, details: { thiefId, chancePercent } },
+      { guildId, actorId: thiefId, userId: thiefId, operation: 'robbery_success', currency: 'fragments', amount, walletDelta: amount, details: { targetId, chancePercent } },
+    ],
+    result,
+  } : {
+    legs: [{ userId: thiefId, inc: { wallet: -fine }, set: { lastRobAt: new Date(now) }, guards: {
+      wallet: { $gte: -MAX_BALANCE + fine }, ...cooldownGuard,
+    }, failure: 'Não foi possível aplicar a multa ou registrar a tentativa de roubo.' }],
+    transactions: [{ guildId, actorId: thiefId, userId: thiefId, operation: 'robbery_failed', currency: 'fragments', amount: fine, walletDelta: -fine, details: { targetId, attemptedAmount: amount, chancePercent } }],
+    result,
+  };
+  const committed = await runEconomicOperation({
+    operationId: 'robbery:' + (interactionId || crypto.randomUUID()), guildId, kind: 'robbery',
+    request: { thiefId, targetId, amount }, execution,
+  });
+  const saved = committed.result || result;
+  const [updatedThief, updatedTarget] = await Promise.all([
+    getAccount(guildId, thiefId), getAccount(guildId, targetId),
+  ]);
+  return { ...saved, thief: updatedThief, target: updatedTarget, duplicate: Boolean(committed.duplicate) };
 }
 
 async function claimPassiveIncome({ guildId, userId, now = Date.now() }) {
@@ -590,7 +667,7 @@ async function claimPassiveIncome({ guildId, userId, now = Date.now() }) {
   return { account: account.toObject ? account.toObject() : account, reward, intervalMs };
 }
 
-async function claimDaily({ guildId, userId, now = Date.now(), random = crypto.randomInt }) {
+async function claimDaily({ guildId, userId, roleIds = [], now = Date.now(), random = crypto.randomInt }) {
   const settings = await getSettings(guildId);
   if (settings.daily?.enabled === false) throw new EconomyError('O daily está temporariamente pausado pela equipe.');
   const current = await ensureAccount(guildId, userId);
@@ -604,13 +681,23 @@ async function claimDaily({ guildId, userId, now = Date.now(), random = crypto.r
       { returnDocument: 'after' },
     );
   }
+  const previousDayKey = new Date(Date.parse(dayKey + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  const lastClaimDay = current?.dailyClaimDay || (current?.lastDailyAt ? dailyCycle(current.lastDailyAt).dayKey : null);
+  const streak = lastClaimDay === previousDayKey
+    ? Math.min(10, Math.max(1, Number(current?.dailyStreak) || 0) + 1)
+    : 1;
+  const streakMultiplier = streak;
+  const roleMultiplier = matchingRoleMultiplier(roleIds, settings.roleEconomy?.dailyMultipliers);
+  const multiplier = streakMultiplier * roleMultiplier;
   const ranges = settings.daily.rewardRanges;
-  const fragments = random(ranges.fragments.min, ranges.fragments.max + 1);
-  const orbs = Object.fromEntries(ORB_TYPES.map((type) => {
+  const baseFragments = random(ranges.fragments.min, ranges.fragments.max + 1);
+  const fragments = scaledReward(baseFragments, multiplier, 'o daily');
+  const baseOrbs = Object.fromEntries(ORB_TYPES.map((type) => {
     const range = ranges.orbs[type];
     return [type, random(range.min, range.max + 1)];
   }));
-  const update = { $set: { lastDailyAt: new Date(now), dailyClaimDay: dayKey }, $inc: { wallet: fragments } };
+  const orbs = Object.fromEntries(ORB_TYPES.map((type) => [type, scaledReward(baseOrbs[type], multiplier, 'o daily em Orbes')]));
+  const update = { $set: { lastDailyAt: new Date(now), dailyClaimDay: dayKey, dailyStreak: streak }, $inc: { wallet: fragments } };
   const orbDelta = {};
   for (const [type, amount] of Object.entries(orbs)) {
     if (amount) {
@@ -632,8 +719,10 @@ async function claimDaily({ guildId, userId, now = Date.now(), random = crypto.r
     }
     throw new EconomyError('Não foi possível creditar a recompensa por causa do limite de saldo.');
   }
-  await auditAfterAccountUpdate({ guildId, actorId: userId, userId, operation: 'daily_reward', currency: 'mixed', amount: fragments, walletDelta: fragments, orbDelta, details: { lastCollectedAt: new Date(now) } });
-  return { account: account.toObject ? account.toObject() : account, fragments, orbs, collectedAt: new Date(now), dayKey, nextResetAt };
+  await auditAfterAccountUpdate({ guildId, actorId: userId, userId, operation: 'daily_reward', currency: 'mixed', amount: fragments, walletDelta: fragments, orbDelta, details: {
+    baseFragments, streak, streakMultiplier, roleMultiplier, multiplier, lastCollectedAt: new Date(now),
+  } });
+  return { account: account.toObject ? account.toObject() : account, fragments, orbs, collectedAt: new Date(now), dayKey, nextResetAt, streak, streakMultiplier, roleMultiplier, multiplier };
 }
 
 function itemSnapshot(item, selectedChoice = item.selectedChoice || null) {
@@ -1076,13 +1165,14 @@ async function adjustRoleFragments({ guildId, actorId, memberIds, amount, mode, 
 async function getEconomicAudit(guildId, { limit = 20 } = {}) {
   const settings = await getSettings(guildId);
   const limits = economyLimits(settings);
-  const [accountCount, walletTotals, bankTotals, invalidAccounts, unresolved, recentTransactions, manualListings, manualTrades, manualAuctions, manualSessions] = await Promise.all([
+  const [accountCount, walletTotals, bankTotals, invalidAccounts, negativeAccounts, unresolved, recentTransactions, manualListings, manualTrades, manualAuctions, manualSessions] = await Promise.all([
     EconomyAccount.countDocuments({ guildId }),
     EconomyAccount.aggregate([{ $match: { guildId } }, { $group: { _id: null, total: { $sum: '$wallet' }, minimum: { $min: '$wallet' }, maximum: { $max: '$wallet' } } }]),
     EconomyAccount.aggregate([{ $match: { guildId } }, { $group: { _id: null, total: { $sum: '$bank' }, minimum: { $min: '$bank' }, maximum: { $max: '$bank' } } }]),
     EconomyAccount.find({ guildId, $or: [
-      { wallet: { $lt: 0 } }, { bank: { $lt: 0 } }, { wallet: { $gt: limits.wallet } }, { bank: { $gt: limits.bank } },
+      { wallet: { $lt: -MAX_BALANCE } }, { bank: { $lt: 0 } }, { wallet: { $gt: limits.wallet } }, { bank: { $gt: limits.bank } },
     ] }).select('userId wallet bank').limit(25).lean(),
+    EconomyAccount.find({ guildId, wallet: { $lt: 0 } }).select('userId wallet bank').sort({ wallet: 1 }).limit(25).lean(),
     EconomyOperation.find({ guildId, state: { $in: ['pending', 'manual_review'] } }).sort({ updatedAt: 1 }).limit(limit).lean(),
     EconomyTransaction.find({ guildId }).sort({ createdAt: -1 }).limit(limit).lean(),
     MarketListing.find({ guildId, state: 'manual_review' }).sort({ updatedAt: -1 }).limit(limit).lean(),
@@ -1090,7 +1180,7 @@ async function getEconomicAudit(guildId, { limit = 20 } = {}) {
     Auction.find({ guildId, state: 'manual_review' }).sort({ updatedAt: -1 }).limit(limit).lean(),
     GameSession.find({ guildId, status: 'manual_review' }).sort({ updatedAt: -1 }).limit(limit).lean(),
   ]);
-  return { accountCount, wallet: walletTotals[0] || { total: 0, minimum: 0, maximum: 0 }, bank: bankTotals[0] || { total: 0, minimum: 0, maximum: 0 }, limits, invalidAccounts, unresolved, recentTransactions, manualListings, manualTrades, manualAuctions, manualSessions };
+  return { accountCount, wallet: walletTotals[0] || { total: 0, minimum: 0, maximum: 0 }, bank: bankTotals[0] || { total: 0, minimum: 0, maximum: 0 }, limits, invalidAccounts, negativeAccounts, unresolved, recentTransactions, manualListings, manualTrades, manualAuctions, manualSessions };
 }
 
 async function deleteCatalogItem({ guildId, actorId, sku }) {
@@ -1107,7 +1197,7 @@ async function deleteCatalogItem({ guildId, actorId, sku }) {
 }
 
 module.exports = {
-  runStandaloneOperation, ensureAccount, getAccount, getSettings, adjustFragments, adjustOrbs, bankTransfer, transferFragments, playCasino, assertCasinoChannel, walletCapacityGuard,
+  runStandaloneOperation, ensureAccount, getAccount, getSettings, adjustFragments, adjustOrbs, bankTransfer, transferFragments, playCasino, attemptRobbery, robberySuccessChance, assertCasinoChannel, walletCapacityGuard,
   convertOrbes, claimWork, claimDaily, itemAvailability, itemSnapshot, buyItem, getStoreItem, getStorePage,
   listInventory, useInventoryItem, deliverItem, removeInventoryItems, getClaimableRules,
   claimCollectRules, listTransactions, deleteCatalogItem,

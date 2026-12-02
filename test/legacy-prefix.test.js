@@ -47,11 +47,14 @@ describe('aliases de prefixo mantidos', () => {
     expect(request.reply).toHaveBeenCalledWith(expect.objectContaining({ allowedMentions: { repliedUser: false, parse: [] } }));
   });
 
-  test('$roll continua encaminhando expressões ao comando de dados atual', async () => {
-    const request = message('$roll 1d20+3');
+  test('$roll foi removido e expressões isoladas acionam a rolagem de dados', async () => {
+    const prefixRequest = message('$roll 1d20+3');
+    const expressionRequest = message('1d20+3');
 
-    await handlePrefixMessage(request, client);
+    await expect(handlePrefixMessage(prefixRequest, client)).resolves.toBe(false);
+    expect(replyMessageV2).not.toHaveBeenCalled();
 
-    expect(replyMessageV2).toHaveBeenCalledWith(request, expect.stringContaining('Rolagem 1d20+3'));
+    await expect(handlePrefixMessage(expressionRequest, client)).resolves.toBe('dice');
+    expect(replyMessageV2).toHaveBeenCalledWith(expressionRequest, expect.stringContaining('Rolagem 1d20+3'));
   });
 });

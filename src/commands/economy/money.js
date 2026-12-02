@@ -20,6 +20,7 @@ function targetAmount(command, min = 1) {
 function transactionLabel(operation) {
   const labels = {
     member_transfer_out: 'Transferência enviada', member_transfer_in: 'Transferência recebida',
+    robbery_success: 'Roubo concluído', robbery_victim: 'Fragmentos roubados', robbery_failed: 'Multa por roubo frustrado',
     bank_deposit: 'Depósito no banco', bank_withdraw: 'Saque do banco',
     market_purchase: 'Compra no mercado', market_sale: 'Venda no mercado', market_fee: 'Taxa de mercado',
     auction_bid_reserved: 'Lance reservado', auction_bid_refund: 'Devolução de lance', auction_sale: 'Venda em leilão', auction_fee: 'Taxa de leilão',
@@ -136,6 +137,7 @@ async function execute(interaction) {
     const pending = audit.unresolved.filter((entry) => entry.state === 'pending').length;
     const manual = audit.unresolved.filter((entry) => entry.state === 'manual_review').length;
     const invalid = audit.invalidAccounts.map((entry) => '<@' + entry.userId + '> · carteira ' + formatFragments(entry.wallet) + ' · banco ' + formatFragments(entry.bank));
+    const negative = audit.negativeAccounts.map((entry) => '<@' + entry.userId + '> · dívida ' + formatFragments(Math.abs(entry.wallet)));
     const unresolved = audit.unresolved.map((entry) => '• `' + entry._id + '` · ' + entry.kind + ' · ' + entry.state + ' · etapa ' + entry.step);
     const manualCommercial = [
       ...audit.manualListings.map((entry) => '• Mercado `' + entry.listingId + '` · anúncio de <@' + entry.sellerId + '>'),
@@ -148,7 +150,8 @@ async function execute(interaction) {
       + '\n**Bancos somados:** ' + formatFragments(audit.bank.total) + ' · min ' + formatFragments(audit.bank.minimum) + ' · max ' + formatFragments(audit.bank.maximum)
       + '\n**Limites atuais:** carteira ' + formatFragments(audit.limits.wallet) + ' · banco ' + formatFragments(audit.limits.bank)
       + '\n**Operações pendentes:** ' + pending + ' · **revisão manual:** ' + manual
-      + '\n\n**Contas negativas ou acima dos limites**\n' + (invalid.join('\n') || 'Nenhuma encontrada.')
+      + '\n\n**Dívidas originadas por apostas, crimes ou roubos**\n' + (negative.join('\n') || 'Nenhuma encontrada.')
+      + '\n\n**Contas fora dos limites permitidos**\n' + (invalid.join('\n') || 'Nenhuma encontrada.')
       + '\n\n**Operações que aguardam conciliação**\n' + (unresolved.join('\n') || 'Nenhuma encontrada.')
       + '\n\n**Comércio e sessões em revisão manual**\n' + (manualCommercial.join('\n') || 'Nenhum registro encontrado.')
       + '\n\nO livro-caixa preserva as movimentações, mas contas anteriores ao registro transacional não possuem saldo de abertura; por isso a auditoria reconcilia operações pendentes e limites sem reescrever saldos históricos.';

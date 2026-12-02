@@ -10,9 +10,12 @@ const jobs = ['conferiu a lista de tarefas da comunidade', 'ajudou a pôr ordem 
 
 async function execute(interaction) {
   if (interaction.guildId !== config.guildId) return;
-  const result = await claimWork({ guildId: interaction.guildId, userId: interaction.user.id });
+  const roles = interaction.member?.roles;
+  const roleIds = roles?.cache?.keys ? [...roles.cache.keys()] : Array.isArray(roles) ? roles : [];
+  const result = await claimWork({ guildId: interaction.guildId, userId: interaction.user.id, roleIds });
   const job = jobs[Math.floor(Math.random() * jobs.length)];
-  await replyV2(interaction, '# Turno encerrado\n' + say('work') + '\n\nVocê ' + job + ' e recebeu **' + formatFragments(result.reward) + '**.\n**Carteira:** ' + formatFragments(result.account.wallet), { accentColor: config.visual.fragments });
+  const roleBonus = result.roleMultiplier !== 1 ? '\n**Multiplicador do cargo:** ×' + result.roleMultiplier : '';
+  await replyV2(interaction, '# Turno encerrado\n' + say('work') + '\n\nVocê ' + job + ' e recebeu **' + formatFragments(result.reward) + '**.' + roleBonus + '\n**Carteira:** ' + formatFragments(result.account.wallet), { accentColor: config.visual.fragments });
 }
 
 module.exports = { data, execute };

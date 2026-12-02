@@ -19,7 +19,7 @@ const {
 const config = require('../config');
 const { getGuildConfig } = require('./xpService');
 const { getSettings } = require('./economyService');
-const { configureWork, configureDaily, configureOrbConversion, configureCasino, configureIncome, configureEconomy } = require('./economyAdminService');
+const { configureWork, configureDaily, configureRoleEconomy, configureOrbConversion, configureCasino, configureIncome, configureEconomy } = require('./economyAdminService');
 const { EconomyItem, EconomyCollectRule, MemberProfile, BadgeDefinition, BlobObject } = require('../database');
 const { createCatalogItem, editCatalogItem, createCollectRule, editCollectRule, removeCollectRule } = require('./economyAdminService');
 const { deleteCatalogItem } = require('./economyService');
@@ -52,6 +52,7 @@ function navRow(interaction = null) {
     { label: 'Experiência e níveis', value: 'xp', description: 'XP, canais e buffs por cargos' },
     { label: 'Permissões', value: 'permissions', description: 'Cargos autorizados a administrar o bot' },
     { label: 'Daily e trabalho', value: 'rewards', description: 'Recompensas e intervalo de trabalho' },
+    { label: 'Cargos da economia', value: 'role-economy', description: 'Bônus de daily e trabalho, proteção contra roubos' },
     { label: 'Economia e comércio', value: 'economy', description: 'Limites, mercado, trocas e leilões' },
     { label: 'Lojas e itens', value: 'stores', description: 'Catálogo, preços, estoque e disponibilidade' },
     { label: 'Recompensas por cargo', value: 'rules', description: 'Regras periódicas de coleta por cargo' },
@@ -291,6 +292,31 @@ async function showRewards(interaction, update = true) {
     button('config:rewards:crime:toggle', crime.enabled === false ? 'Ativar golpes fictícios' : 'Pausar golpes fictícios', crime.enabled === false ? ButtonStyle.Success : ButtonStyle.Secondary),
     button('config:rewards:conversion', 'Editar taxa de conversão', ButtonStyle.Primary),
   )];
+  const payload = { components: [container(content, rows)], allowedMentions: { parse: [] } };
+  return update ? updatePanel(interaction, payload) : interaction.editReply({ ...payload, flags: MessageFlags.IsComponentsV2 });
+}
+
+async function showRoleEconomy(interaction, update = true) {
+  const settings = await getSettings(interaction.guildId);
+  const roleEconomy = settings.roleEconomy || {};
+  const roleName = (id) => String(interaction.guild?.roles?.cache?.get(String(id))?.name || id).slice(0, 50);
+  const listMultipliers = (entries) => (entries || []).length
+    ? entries.slice(0, 8).map((entry) => '• <@&' + entry.roleId + '> **' + Number(entry.multiplier).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '×** · ' + roleName(entry.roleId)).join('\n')
+      + (entries.length > 8 ? '\n• +' + (entries.length - 8) + ' outros cargos' : '')
+    : 'Nenhum cargo configurado.';
+  const immuneRoles = roleEconomy.robberyImmuneRoleIds || [];
+  const content = [
+    '# Cargos da economia',
+    'O maior multiplicador entre os cargos do membro se aplica; cargos não acumulam entre si. Para remover um multiplicador, selecione o cargo e informe 0. A seleção de imunidade alterna entre protegido e desprotegido.',
+    '**Multiplicadores de /work**\n' + listMultipliers(roleEconomy.workMultipliers),
+    '**Multiplicadores de /daily**\n' + listMultipliers(roleEconomy.dailyMultipliers),
+    '**Cargos imunes a /rob**\n' + (immuneRoles.length ? immuneRoles.slice(0, 8).map((id) => '• <@&' + id + '> · ' + roleName(id)).join('\n') + (immuneRoles.length > 8 ? '\n• +' + (immuneRoles.length - 8) + ' outros cargos' : '') : 'Nenhum cargo configurado.'),
+  ].join('\n\n');
+  const rows = [navRow(),
+    row(new RoleSelectMenuBuilder().setCustomId('config:role-economy:work').setPlaceholder('Definir multiplicador de trabalho').setMinValues(1).setMaxValues(1)),
+    row(new RoleSelectMenuBuilder().setCustomId('config:role-economy:daily').setPlaceholder('Definir multiplicador do daily').setMinValues(1).setMaxValues(1)),
+    row(new RoleSelectMenuBuilder().setCustomId('config:role-economy:robbery').setPlaceholder('Alternar imunidade a roubos').setMinValues(1).setMaxValues(1)),
+  ];
   const payload = { components: [container(content, rows)], allowedMentions: { parse: [] } };
   return update ? updatePanel(interaction, payload) : interaction.editReply({ ...payload, flags: MessageFlags.IsComponentsV2 });
 }
@@ -609,7 +635,10 @@ async function handleConfigInteraction(interaction) {
     customId.startsWith('config:trigger:text:') || customId.startsWith('config:trigger:response:add:') ||
     customId.startsWith('config:trigger:response:edit:') || customId.startsWith('config:store:create:') || customId.startsWith('config:store:art:') || customId.startsWith('config:badges:edit:')
     || customId.startsWith('config:storage:rename:')
-  )) || (interaction.isRoleSelectMenu() && (customId === 'config:xp:buff:add' || customId.startsWith('config:rule:create:role:')));
+  )) || (interaction.isRoleSelectMenu() && (
+    customId === 'config:xp:buff:add' || customId.startsWith('config:rule:create:role:')
+    || customId === 'config:role-economy:work' || customId === 'config:role-economy:daily'
+  ));
   const scheduleModal = interaction.isStringSelectMenu() && (
     (customId.startsWith('config:rules:schedule:frequency:') && interaction.values?.[0] === 'interval') ||
     (customId.startsWith('config:rules:schedule:unit:') && interaction.values?.[0] === 'month') ||
@@ -658,6 +687,7 @@ async function handleConfigInteraction(interaction) {
         if (value === 'xp') await showXp(interaction);
         else if (value === 'permissions') await showPermissions(interaction);
         else if (value === 'rewards') await showRewards(interaction);
+        else if (value === 'role-economy') await showRoleEconomy(interaction);
         else if (value === 'economy') await showEconomy(interaction);
         else if (value === 'stores') await showStores(interaction);
         else if (value === 'rules') await showRules(interaction);
@@ -823,6 +853,22 @@ async function handleConfigInteraction(interaction) {
     }
 
     if (interaction.isRoleSelectMenu()) {
+      if (customId.startsWith('config:role-economy:')) {
+        const feature = customId.split(':').at(-1);
+        const roleId = interaction.values[0];
+        if (feature === 'robbery') {
+          await configureRoleEconomy({ guildId: interaction.guildId, actorId: interaction.user.id, feature, roleId });
+          return showRoleEconomy(interaction);
+        }
+        if (!['work', 'daily'].includes(feature)) throw new RangeError('Configuração de cargo inválida.');
+        const settings = await getSettings(interaction.guildId);
+        const field = feature === 'work' ? 'workMultipliers' : 'dailyMultipliers';
+        const existing = (settings.roleEconomy?.[field] || []).find((entry) => String(entry.roleId) === roleId);
+        await interaction.showModal(modal('config:modal:role-economy:' + feature + ':' + roleId, 'Multiplicador de ' + (feature === 'work' ? 'trabalho' : 'daily'), [
+          shortInput('multiplier', 'Multiplicador (0,1 a 10; 0 remove)', { placeholder: 'Ex.: 1.5', value: existing?.multiplier ?? 1, maxLength: 6 }),
+        ]));
+        return true;
+      }
       if (customId.startsWith('config:rules:role:')) {
         const ruleId = customId.split(':').at(-1);
         await editCollectRule({ guildId: interaction.guildId, actorId: interaction.user.id, ruleId, changes: { roleId: interaction.values[0] } });
@@ -1395,6 +1441,13 @@ async function handleConfigInteraction(interaction) {
         await showRewards(interaction, false);
         return true;
       }
+      if (customId.startsWith('config:modal:role-economy:')) {
+        const [, , , feature, roleId] = customId.split(':');
+        const multiplier = Number(interaction.fields.getTextInputValue('multiplier').trim().replace(',', '.'));
+        await configureRoleEconomy({ guildId: interaction.guildId, actorId: interaction.user.id, feature, roleId, multiplier });
+        await showRoleEconomy(interaction);
+        return true;
+      }
       if (customId.startsWith('config:modal:daily:')) {
         const part = customId.split(':').at(-1);
         const settings = await getSettings(interaction.guildId);
@@ -1825,4 +1878,4 @@ async function executeConfigCommand(interaction) {
   await showHome(interaction);
 }
 
-module.exports = { executeConfigCommand, handleConfigInteraction, showHome, showXp, showLevelUp, showBadges, showBadgeDetail, showPermissions, showRewards, showEconomy, showCasino, showStores, showTriggers, showTriggerDetail, showStorage, showUtilitySettings, showModerationSettings, showGiveawaySettings, showTemplateSettings };
+module.exports = { executeConfigCommand, handleConfigInteraction, showHome, showXp, showLevelUp, showBadges, showBadgeDetail, showPermissions, showRewards, showRoleEconomy, showEconomy, showCasino, showStores, showTriggers, showTriggerDetail, showStorage, showUtilitySettings, showModerationSettings, showGiveawaySettings, showTemplateSettings };

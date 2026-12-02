@@ -19,6 +19,17 @@ const dailyRewardRangesSchema = new mongoose.Schema({
   orbs: { type: orbRewardRangesSchema, default: () => ({}) },
 }, { _id: false });
 
+const roleMultiplierSchema = new mongoose.Schema({
+  roleId: { type: String, required: true },
+  multiplier: { type: Number, required: true, min: 0.1, max: 10, validate: (value) => value == null || Number.isFinite(value) },
+}, { _id: false });
+
+const roleEconomySchema = new mongoose.Schema({
+  robberyImmuneRoleIds: { type: [String], default: [] },
+  workMultipliers: { type: [roleMultiplierSchema], default: [] },
+  dailyMultipliers: { type: [roleMultiplierSchema], default: [] },
+}, { _id: false });
+
 const economySettingsSchema = new mongoose.Schema({
   _id: { type: String },
   economy: {
@@ -66,6 +77,7 @@ const economySettingsSchema = new mongoose.Schema({
     rangesConfigured: { type: Boolean, default: false },
     cooldownMs: { type: Number, default: 86400000, min: 60000, validate: (value) => value == null || Number.isSafeInteger(value) },
   },
+  roleEconomy: { type: roleEconomySchema, default: () => ({}) },
   orbs: {
     conversionRate: { type: Number, default: 10, min: 2, max: 1000000, validate: (value) => value == null || Number.isSafeInteger(value) },
   },

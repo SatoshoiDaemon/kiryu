@@ -34,12 +34,14 @@ Nomes de comandos, grupos, subcomandos e opções são em inglês. Descrições,
 - `/money transfer member amount` — transfere Fragmentos para outra pessoa.
 - `/money history [member] [page]` — histórico econômico; consultar outra pessoa exige permissão administrativa.
 - `/money deposit amount` e `/money withdraw amount` — move Fragmentos entre carteira e banco.
+- `/wallet balance [member]`, `/wallet transfer member amount`, `/wallet deposit amount` e `/wallet withdraw amount` — consulta de saldo próprio ou alheio e movimentações entre membros, carteira e banco.
+- `/rob member amount` — tentativa de roubo com chance variável conforme os saldos e o valor tentado; falhar aplica uma multa e gera dívida quando a carteira não cobre o valor.
 - `/money leaderboard [category]` — rankings separados de carteira, banco e patrimônio total.
-- `/money audit` — reconcilia limites e operações pendentes e mostra casos comerciais que exigem revisão; equipe autorizada.
+- `/money audit` — reconcilia limites e operações pendentes, lista dívidas de apostas/crimes/roubos e mostra casos comerciais que exigem revisão; equipe autorizada.
 - `/orbs balance [member]` — consulta os seis saldos de Orbe próprios ou públicos do membro selecionado.
 - `/orbs convert` — abre a conversão para a categoria seguinte pela taxa definida em `/config`.
-- `/daily` — recompensa diária por data civil, com virada à meia-noite em `America/Sao_Paulo`.
-- `/work` — trabalho configurável; `/income adventure|crime|passive` acrescenta expedição, golpe fictício e coleta opcional de renda passiva.
+- `/daily` — recompensa diária por data civil, com virada à meia-noite em `America/Sao_Paulo`; dias consecutivos aumentam o multiplicador até 10×.
+- `/work` — trabalho configurável; `/income adventure|crime|passive` acrescenta expedição, golpe fictício e coleta opcional de renda passiva. Apostas, golpes e roubos podem levar a carteira ao negativo; os outros gastos exigem saldo disponível.
 - `/rewards claim` — coleta recompensas recorrentes liberadas pelos cargos.
 - `/shop fragments` e `/shop orbs` — vitrines com detalhe, quantidade, opções, estoque, custo total e confirmação antes da compra.
 - `/inventory view [member]` — inventário próprio ou de outra pessoa, com navegação e detalhes.
@@ -64,9 +66,9 @@ Nomes de comandos, grupos, subcomandos e opções são em inglês. Descrições,
 - `/timestamp`, `/poll create|close`, `/choose options`, `/random min max`, `/calculate expression`, `/translate text to [from]`, `/color value [format]`, `/qr content` e `/afk [message]`.
 - `/dice expression` — rolagem recreativa independente do cassino; `/coinflip` também não altera saldos.
 
-Os comandos de prefixo continuam disponíveis como `$level [@member]`, `$choose opções`, `$roll expressão` e `$coinflip`.
+Os comandos de prefixo continuam disponíveis como `$level [@member]`, `$choose opções` e `$coinflip`. Expressões como `1d1000` e `2d20+10` podem ser enviadas diretamente no chat para rolar dados; `/dice expression` também continua disponível.
 
-O Discord só admite `/xp level` como um grupo quando há um subcomando abaixo dele; por isso, a consulta aparece como `/xp level view`. `/inventory view` também identifica a consulta em uma árvore válida. A antiga rolagem `/roll` passa a ser `/dice`. A sincronização substitui em lote os **57 comandos** do servidor com a árvore carregada, removendo do registro ativo os nomes obsoletos.
+O Discord só admite `/xp level` como um grupo quando há um subcomando abaixo dele; por isso, a consulta aparece como `/xp level view`. `/inventory view` também identifica a consulta em uma árvore válida. O prefixo `$roll` foi removido; `/dice expression` continua disponível e mensagens com uma expressão de dados válida também são detectadas diretamente. A sincronização substitui em lote os **59 comandos** do servidor com a árvore carregada, removendo do registro ativo os nomes obsoletos.
 
 ## Configuração
 
@@ -75,6 +77,7 @@ O Discord só admite `/xp level` como um grupo quando há um subcomando abaixo d
 - **Experiência e níveis:** XP por mensagem/voz, cooldowns, intervalos, canais excluídos, multiplicadores por cargo e empilhamento; notificações de subida de nível ativáveis, modelo com `{member}`, `{level}` e `{xp}` e canal de texto dedicado selecionado pelo Discord. Sem canal configurado, nenhum anúncio aparece nas conversas. A Kiryu valida Ver canal/Enviar mensagens e ignora destinos removidos ou inacessíveis sem alterar o XP concedido.
 - **Permissões:** cargos autorizados às operações administrativas pontuais.
 - **Recompensas:** faixas do daily para Fragmentos e seis categorias de Orbe, liga/desliga e intervalo de trabalho, expedições, golpes fictícios (ganho, multa e chance de falha), renda passiva, taxa de conversão e recompensas recorrentes por cargo. Regras permitem editar cargo, frequência diária/semanal/mensal, intervalo, calendário, valores e acúmulo.
+- **Cargos da economia:** `/config` define cargos imunes a `/rob` e multiplicadores de `/work` e `/daily`; entre vários cargos, aplica-se o maior multiplicador configurado.
 - **Economia:** saldo inicial aplicado apenas a novas contas, limites de carteira e banco, taxas e expiração do mercado, tamanho do catálogo individual, taxas e incremento dos leilões, expiração de trocas e taxa da loteria. Nenhum valor de recompensa existente é reescrito na leitura das configurações.
 - **Cassino:** ativação individual de jogos, canais permitidos, aposta máxima, cooldown, limite diário de perdas, duração de sessão, prazo por turno, preço e volume de bilhetes; pagamentos clássicos de cara ou coroa, dados e caça-níquel.
 - **Aparência:** paletas prontas persistidas e aplicadas às interfaces do servidor.

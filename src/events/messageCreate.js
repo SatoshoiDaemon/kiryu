@@ -28,7 +28,8 @@ async function execute(message, client) {
     logger.warn('Falha ao conceder XP por mensagem; a mensagem foi processada normalmente.');
   }
 
-  await handlePrefixMessage(message, client);
+  const commandResult = await handlePrefixMessage(message, client);
+  if (commandResult === 'dice') return;
 
   let cfg = guildConfig;
   let response = null;

@@ -14,9 +14,4 @@ async function level(message) {
   });
 }
 
-async function roll(message, args, client) {
-  const command = client.commands.get('dice');
-  if (command?.executePrefix) return command.executePrefix(message, args, client);
-}
-
-module.exports = { level, roll };
+module.exports = { level };

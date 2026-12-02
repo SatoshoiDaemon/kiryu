@@ -204,6 +204,46 @@ async function configureDaily({ guildId, actorId, fragmentRange, orbRanges = {},
   return settings;
 }
 
+async function configureRoleEconomy({ guildId, actorId, feature, roleId, multiplier }) {
+  const id = String(roleId || '');
+  if (!/^\d{5,25}$/.test(id)) throw new RangeError('Selecione um cargo válido deste servidor.');
+  if (id === String(guildId)) throw new RangeError('O cargo @everyone não pode receber bônus ou imunidade a roubos.');
+  if (!['work', 'daily', 'robbery'].includes(feature)) throw new RangeError('Configuração de cargo inválida.');
+  const settings = await getSettings(guildId);
+  if (!settings.roleEconomy) settings.roleEconomy = {};
+  let details;
+  if (feature === 'robbery') {
+    const roles = [...new Set(settings.roleEconomy.robberyImmuneRoleIds || [])];
+    const existing = roles.includes(id);
+    if (existing) settings.roleEconomy.robberyImmuneRoleIds = roles.filter((entry) => entry !== id);
+    else {
+      if (roles.length >= 25) throw new RangeError('O painel aceita até 25 cargos imunes a roubos.');
+      settings.roleEconomy.robberyImmuneRoleIds = [...roles, id];
+    }
+    details = { feature, roleId: id, immune: !existing };
+  } else {
+    const value = Number(multiplier);
+    if (!Number.isFinite(value) || value < 0 || value > 10) throw new RangeError('O multiplicador deve ficar entre 0 e 10. Use 0 para remover o cargo.');
+    if (value > 0 && value < 0.1) throw new RangeError('O multiplicador mínimo é 0,1x; use 0 para remover o cargo.');
+    const normalized = Math.round(value * 100) / 100;
+    const field = feature === 'work' ? 'workMultipliers' : 'dailyMultipliers';
+    const entries = [...(settings.roleEconomy[field] || [])];
+    const index = entries.findIndex((entry) => String(entry.roleId) === id);
+    if (normalized === 0) {
+      if (index >= 0) entries.splice(index, 1);
+    } else {
+      if (index < 0 && entries.length >= 25) throw new RangeError('O painel aceita até 25 cargos por multiplicador.');
+      if (index < 0) entries.push({ roleId: id, multiplier: normalized });
+      else entries[index] = { roleId: id, multiplier: normalized };
+    }
+    settings.roleEconomy[field] = entries;
+    details = { feature, roleId: id, multiplier: normalized };
+  }
+  await settings.save();
+  await auditAdmin({ guildId, actorId, userId: actorId, operation: 'admin_role_economy_config', currency: 'none', details });
+  return settings;
+}
+
 function normalizeRule(data) {
   const next = { ...data };
   if (!FREQUENCIES.includes(next.frequency)) throw new RangeError('Frequência de coleta inválida.');
@@ -321,6 +361,6 @@ async function setCatalogStock({ guildId, actorId, sku, stock }) {
 }
 
 module.exports = {
-  parseSku, validateItem, configureWork, configureDaily, configureOrbConversion, configureCasino, configureIncome, configureEconomy, normalizeRule, createCollectRule,
+  parseSku, validateItem, configureWork, configureDaily, configureRoleEconomy, configureOrbConversion, configureCasino, configureIncome, configureEconomy, normalizeRule, createCollectRule,
   editCollectRule, removeCollectRule, createCatalogItem, editCatalogItem, setCatalogStock,
 };
