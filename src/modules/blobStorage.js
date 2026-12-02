@@ -193,7 +193,7 @@ async function stats(guildId) {
 async function addReference(objectId, guildId, system, key) {
   const reference = { system: String(system).slice(0, 40), key: String(key).slice(0, 160) };
   const doc = await BlobObject.findOneAndUpdate({ _id: String(objectId), guildId: String(guildId), deletedAt: null,
-    references: { $not: { $elemMatch: { system: reference.system, key: reference.key } } } }, { $push: { references: reference } }, { new: true }).lean();
+    references: { $not: { $elemMatch: { system: reference.system, key: reference.key } } } }, { $push: { references: reference } }, { returnDocument: 'after' }).lean();
   if (!doc) {
     const existing = await BlobObject.findOne({ _id: String(objectId), guildId: String(guildId), deletedAt: null, 'references.system': reference.system, 'references.key': reference.key }).lean();
     if (!existing) throw new Error('O objeto não existe neste servidor.');
@@ -203,7 +203,7 @@ async function addReference(objectId, guildId, system, key) {
 }
 
 async function removeReference(objectId, guildId, system, key) {
-  return BlobObject.findOneAndUpdate({ _id: String(objectId), guildId: String(guildId) }, { $pull: { references: { system: String(system), key: String(key) } } }, { new: true }).lean();
+  return BlobObject.findOneAndUpdate({ _id: String(objectId), guildId: String(guildId) }, { $pull: { references: { system: String(system), key: String(key) } } }, { returnDocument: 'after' }).lean();
 }
 
 async function updateReference({ guildId, system, key, oldObjectId, newObjectId }) {
@@ -230,7 +230,7 @@ async function renameObject(objectId, guildId, name) {
   try {
   const trimmed = String(name || '').trim();
   if (!trimmed || trimmed.length > 100) throw new RangeError('O nome deve ter de 1 a 100 caracteres.');
-  return BlobObject.findOneAndUpdate({ _id: String(objectId), guildId: String(guildId), deletedAt: null }, { $set: { name: trimmed } }, { new: true }).lean();
+  return BlobObject.findOneAndUpdate({ _id: String(objectId), guildId: String(guildId), deletedAt: null }, { $set: { name: trimmed } }, { returnDocument: 'after' }).lean();
   } finally { metrics.record('blob', 'rename', metrics.performance.now() - started); }
 }
 

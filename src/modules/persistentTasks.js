@@ -34,7 +34,7 @@ async function processReminders(client, now = new Date()) {
     const reminder = await Reminder.findOneAndUpdate({ $or: [
       { status: 'queued', dueAt: { $lte: now } },
       { status: 'sending', leaseUntil: { $lte: now } },
-    ] }, { $set: { status: 'sending', leaseUntil: new Date(now.getTime() + 60_000) }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, new: true }).lean();
+    ] }, { $set: { status: 'sending', leaseUntil: new Date(now.getTime() + 60_000) }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, returnDocument: 'after' }).lean();
     if (!reminder) break;
     const delivered = await deliverReminder(client, reminder);
     if (delivered) await Reminder.updateOne({ _id: reminder._id, status: 'sending' }, { $set: { status: 'sent', processedAt: now, leaseUntil: null } });
@@ -77,7 +77,7 @@ async function announceGiveawayResult(client, giveaway) {
 
 async function closeGiveaway(client, giveaway, { reroll = false } = {}) {
   if (!reroll && giveaway.status !== 'ending') {
-    const claimed = await Giveaway.findOneAndUpdate({ _id: giveaway._id, status: 'active' }, { $set: { status: 'ending', endingLeaseUntil: new Date(Date.now() + 60_000) } }, { new: true }).lean();
+    const claimed = await Giveaway.findOneAndUpdate({ _id: giveaway._id, status: 'active' }, { $set: { status: 'ending', endingLeaseUntil: new Date(Date.now() + 60_000) } }, { returnDocument: 'after' }).lean();
     if (!claimed) return;
     giveaway = claimed;
   }
@@ -86,18 +86,18 @@ async function closeGiveaway(client, giveaway, { reroll = false } = {}) {
   const update = reroll
     ? { $set: { winners, announcementSentAt: null }, $inc: { rerolls: 1 } }
     : { $set: { status: 'ended', winners, endedAt: new Date(), announcementSentAt: null, endingLeaseUntil: null } };
-  const saved = await Giveaway.findOneAndUpdate(filter, update, { new: true }).lean();
+  const saved = await Giveaway.findOneAndUpdate(filter, update, { returnDocument: 'after' }).lean();
   if (saved) await announceGiveawayResult(client, saved);
 }
 
 async function processGiveaways(client, now = new Date()) {
   for (let count = 0; count < 20; count += 1) {
-    const giveaway = await Giveaway.findOneAndUpdate({ status: 'active', endsAt: { $lte: now } }, { $set: { status: 'ending', endingLeaseUntil: new Date(now.getTime() + 60_000) } }, { sort: { endsAt: 1 }, new: true }).lean();
+    const giveaway = await Giveaway.findOneAndUpdate({ status: 'active', endsAt: { $lte: now } }, { $set: { status: 'ending', endingLeaseUntil: new Date(now.getTime() + 60_000) } }, { sort: { endsAt: 1 }, returnDocument: 'after' }).lean();
     if (!giveaway) break;
     await closeGiveaway(client, giveaway);
   }
   for (let count = 0; count < 20; count += 1) {
-    const giveaway = await Giveaway.findOneAndUpdate({ status: 'ending', $or: [{ endingLeaseUntil: null }, { endingLeaseUntil: { $lte: now } }] }, { $set: { endingLeaseUntil: new Date(now.getTime() + 60_000) } }, { sort: { endsAt: 1 }, new: true }).lean();
+    const giveaway = await Giveaway.findOneAndUpdate({ status: 'ending', $or: [{ endingLeaseUntil: null }, { endingLeaseUntil: { $lte: now } }] }, { $set: { endingLeaseUntil: new Date(now.getTime() + 60_000) } }, { sort: { endsAt: 1 }, returnDocument: 'after' }).lean();
     if (!giveaway) break;
     await closeGiveaway(client, giveaway);
   }
@@ -109,7 +109,7 @@ async function processPolls(client, now = new Date()) {
   const due = await CommunityPoll.find({ status: 'open', closesAt: { $lte: now } }).limit(25).lean();
   const closing = [];
   for (const poll of due) {
-    const closed = await CommunityPoll.findOneAndUpdate({ _id: poll._id, status: 'open' }, { $set: { status: 'closed' } }, { new: true }).lean();
+    const closed = await CommunityPoll.findOneAndUpdate({ _id: poll._id, status: 'open' }, { $set: { status: 'closed' } }, { returnDocument: 'after' }).lean();
     if (closed) closing.push(closed);
   }
   const retry = await CommunityPoll.find({ status: 'closed', resultPostedAt: null, closesAt: { $lte: now } }).limit(25).lean();

@@ -140,7 +140,7 @@ async function createPoll(interaction) {
 
 async function closePoll(interaction) {
   const messageId = interaction.options.getString('message_id', true);
-  const poll = await CommunityPoll.findOneAndUpdate({ guildId: interaction.guildId, messageId, creatorId: interaction.user.id, status: 'open' }, { $set: { status: 'closed' } }, { new: true }).lean();
+  const poll = await CommunityPoll.findOneAndUpdate({ guildId: interaction.guildId, messageId, creatorId: interaction.user.id, status: 'open' }, { $set: { status: 'closed' } }, { returnDocument: 'after' }).lean();
   if (!poll) throw new RangeError('Enquete aberta não encontrada ou você não a criou.');
   const { pollSummary } = require('./persistentTasks');
   const channel = await interaction.guild.channels.fetch(poll.channelId).catch(() => null);
@@ -314,7 +314,7 @@ async function runCommand(interaction, client) {
         const deleted = await AfkStatus.deleteOne({ guildId: interaction.guildId, userId: interaction.user.id });
         return replyV2(interaction, deleted.deletedCount ? 'Seu estado de ausência foi removido.' : 'Você não tinha um estado de ausência ativo.', { ephemeral: true });
       }
-      await AfkStatus.findOneAndUpdate({ guildId: interaction.guildId, userId: interaction.user.id }, { $set: { message, since: new Date() } }, { upsert: true, new: true });
+      await AfkStatus.findOneAndUpdate({ guildId: interaction.guildId, userId: interaction.user.id }, { $set: { message, since: new Date() } }, { upsert: true, returnDocument: 'after' });
       return replyV2(interaction, 'Estado de ausência registrado. Quando alguém mencionar você, eu aviso.', { ephemeral: true });
     }
   } finally { metrics.record('command', name, metrics.performance.now() - started); }

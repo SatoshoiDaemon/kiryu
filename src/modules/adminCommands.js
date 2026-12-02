@@ -156,7 +156,7 @@ async function persistManagedMessage({ guildId, channelId, messageId, actorId, p
   const managed = await ManagedMessage.findOneAndUpdate({ guildId: String(guildId), messageId: String(messageId) }, {
     $set: { channelId: String(channelId), updatedBy: String(actorId), payload, imageObjectId },
     $setOnInsert: { guildId: String(guildId), messageId: String(messageId), createdBy: String(actorId) },
-  }, { upsert: true, new: true, runValidators: true }).lean();
+  }, { upsert: true, returnDocument: 'after', runValidators: true }).lean();
   await require('./blobStorage').updateReference({ guildId, system: 'message', key: String(messageId), oldObjectId: previous?.imageObjectId || '', newObjectId: imageObjectId });
   return managed;
 }
@@ -469,7 +469,7 @@ async function runGiveaway(interaction) {
   if (interaction.user.id !== interaction.guild.ownerId && interaction.user.id !== giveaway.hostId && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) throw new RangeError('Somente quem criou o sorteio ou a administração pode gerenciá-lo.');
   if (subcommand === 'entrants') return replyV2(interaction, '# Participantes · ' + giveaway.prize + '\n' + (giveaway.entrants.length ? giveaway.entrants.map((id) => '• <@' + id + '>').join('\n') : 'Ninguém participou.'), { ephemeral: true });
   if (subcommand === 'cancel') {
-    const result = await Giveaway.findOneAndUpdate({ _id: giveaway._id, status: 'active' }, { $set: { status: 'cancelled', endedAt: new Date() } }, { new: true }).lean();
+    const result = await Giveaway.findOneAndUpdate({ _id: giveaway._id, status: 'active' }, { $set: { status: 'cancelled', endedAt: new Date() } }, { returnDocument: 'after' }).lean();
     if (!result) throw new RangeError('O sorteio não está ativo.');
     await editGiveawayMessage(interaction.client, result, 'cancelado');
     await audit(interaction, 'giveaway_cancel', '', giveaway.prize, { messageId });
