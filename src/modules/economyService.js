@@ -109,7 +109,10 @@ async function applyAccountMutation({ guildId, userId, operationKey, inc = {}, s
   const update = pipeline ? [...pipeline, { $set: { recentOperationKeys: { $setUnion: [{ $ifNull: ['$recentOperationKeys', []] }, [operationKey]] } } }]
     : { $inc: inc, $addToSet: { recentOperationKeys: operationKey } };
   if (!pipeline && Object.keys(set).length) update.$set = set;
-  const account = await EconomyAccount.findOneAndUpdate(query, update, { returnDocument: 'after' });
+  const account = await EconomyAccount.findOneAndUpdate(query, update, {
+    returnDocument: 'after',
+    ...(pipeline ? { updatePipeline: true } : {}),
+  });
   if (account) return { account: account.toObject ? account.toObject() : account, duplicate: false };
   const previous = await EconomyAccount.findOne({ guildId, userId, recentOperationKeys: operationKey });
   if (previous) return { account: previous.toObject ? previous.toObject() : previous, duplicate: true };

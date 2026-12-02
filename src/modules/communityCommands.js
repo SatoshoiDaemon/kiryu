@@ -354,7 +354,7 @@ async function handleCommunityInteraction(interaction, client) {
     if (!poll || !Number.isInteger(option) || option < 0 || option >= poll.options.length || (poll.closesAt && poll.closesAt <= new Date())) {
       await interaction.reply({ content: 'Esta enquete está encerrada ou indisponível.', ephemeral: true }); return true;
     }
-    await CommunityPoll.updateOne({ _id: poll._id, status: 'open' }, [{ $set: { votes: { $concatArrays: [{ $filter: { input: '$votes', as: 'vote', cond: { $ne: ['$$vote.userId', interaction.user.id] } } }, [{ userId: interaction.user.id, option }]] } } }]);
+    await CommunityPoll.updateOne({ _id: poll._id, status: 'open' }, [{ $set: { votes: { $concatArrays: [{ $filter: { input: '$votes', as: 'vote', cond: { $ne: ['$$vote.userId', interaction.user.id] } } }, [{ userId: interaction.user.id, option }]] } } }], { updatePipeline: true });
     const updated = await CommunityPoll.findById(poll._id).lean();
     if (updated) {
       const counts = updated.options.map((label, index) => ({ label, count: updated.votes.filter((vote) => vote.option === index).length }));
