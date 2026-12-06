@@ -10,10 +10,12 @@ const config = require('../config');
 const { handlePrefixMessage } = require('../handlers/commandHandler');
 const { handleAfkMessage } = require('../modules/communityCommands');
 const logger = require('../logger');
+const { recordHistorical } = require('../modules/historicalArchive');
 
 const cooldowns = createCooldownTracker();
 
 async function execute(message, client) {
+  recordHistorical('recordMessage', message);
   if (!message.guild || message.guildId !== client.config.guildId || message.author.bot) return;
 
   try { await handleAfkMessage(message); }

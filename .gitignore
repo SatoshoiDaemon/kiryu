@@ -6,5 +6,6 @@
 /coverage/
 /dist/
 /logs/
+/data/archive/
 *.zip
 npm-debug.log*

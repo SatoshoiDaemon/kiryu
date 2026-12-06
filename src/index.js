@@ -8,6 +8,7 @@ const { stopVoiceXp } = require('./modules/voiceXp');
 const { cancelAllRequests, waitForRequests } = require('./modules/aiGateway');
 const { clearConversationState } = require('./modules/aiConversation');
 const { stopPersistentTasks } = require('./modules/persistentTasks');
+const { stopHistoricalArchive } = require('./modules/historicalArchive');
 
 function validateRuntimeConfig() {
   const missing = [];
@@ -30,8 +31,9 @@ async function createBot() {
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildVoiceStates,
+      GatewayIntentBits.GuildMessageReactions,
     ],
-    partials: [Partials.Channel, Partials.Message],
+    partials: [Partials.Channel, Partials.Message, Partials.Reaction, Partials.User],
   });
   client.config = config;
   client.commands = loadCommands();
@@ -42,6 +44,7 @@ async function createBot() {
 }
 
 async function shutdown(client) {
+  await stopHistoricalArchive();
   stopVoiceXp();
   stopPersistentTasks();
   cancelAllRequests();

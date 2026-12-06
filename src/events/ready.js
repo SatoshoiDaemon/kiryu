@@ -3,9 +3,11 @@ const { registerSlashCommands } = require('../handlers/registerSlashCommands');
 const { startVoiceXp } = require('../modules/voiceXp');
 const logger = require('../logger');
 const { startPersistentTasks } = require('../modules/persistentTasks');
+const { startHistoricalArchive } = require('../modules/historicalArchive');
 
 async function execute(client) {
   logger.info('Kiryu conectado ao Discord como ' + client.user.tag + '.');
+  await startHistoricalArchive(client);
   startVoiceXp(client);
   startPersistentTasks(client);
   try {

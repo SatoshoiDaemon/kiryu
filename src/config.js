@@ -12,6 +12,15 @@ function resolveProjectPath(value, defaultPath) {
     : path.resolve(projectRoot, configuredPath);
 }
 
+function positiveInteger(value, fallback, minimum) {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= minimum ? parsed : fallback;
+}
+
+function parseIdList(value) {
+  return [...new Set(String(value || '').split(',').map((id) => id.trim()).filter((id) => /^\d+$/.test(id)))];
+}
+
 const config = {
   token: process.env.DISCORD_TOKEN || process.env.DICORD_TOKEN,
   clientId: process.env.CLIENT_ID,
@@ -38,6 +47,14 @@ const config = {
     ca: resolveProjectPath(process.env.MONGODB_CA_FILE, 'certs/ca-certificate.crt'),
     certificate: resolveProjectPath(process.env.MONGODB_CERT_FILE, 'certs/certificate.pem'),
     key: resolveProjectPath(process.env.MONGODB_KEY_FILE, 'certs/private-key.key'),
+  },
+  historicalArchive: {
+    enabled: String(process.env.KIRYU_ARCHIVE_ENABLED || 'true').trim().toLowerCase() !== 'false',
+    rootDir: resolveProjectPath(process.env.KIRYU_ARCHIVE_DIR, 'data/archive'),
+    announcementChannelIds: parseIdList(process.env.KIRYU_ARCHIVE_ANNOUNCEMENT_CHANNEL_IDS),
+    syncIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_SYNC_INTERVAL_MS, 300000, 30000),
+    serverSnapshotIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_SERVER_SNAPSHOT_INTERVAL_MS, 900000, 60000),
+    heartbeatIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_HEARTBEAT_INTERVAL_MS, 60000, 15000),
   },
 };
 

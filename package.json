@@ -10,6 +10,7 @@
     "start": "node src/index.js",
     "db:setup": "node scripts/setupDatabase.js",
     "blob:validate": "node scripts/validate-blob-live.js",
+    "blob:validate-historical": "node scripts/validate-historical-archive-live.js",
     "test": "jest --runInBand"
   },
   "repository": {

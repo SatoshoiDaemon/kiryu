@@ -19,6 +19,14 @@ Esta versão amplia as fases anteriores com uma economia comunitária e um cassi
 - Probabilidades e retornos são fixos e apresentados antes da participação. Não são alterados pelo saldo, histórico ou perdas. A interface usa imagens PNG renderizadas pelo renderer do cassino, cartões, tabuleiros e botões.
 - `/config` administra faixas e cooldowns de renda, saldo inicial e limites, taxas de mercado e leilão, incremento mínimo, canais, ativação de jogos, aposta máxima, cooldown e limites de sessão/perda.
 
+## Arquivo histórico passivo
+
+A coleta contínua usa `Guilds`, `GuildMessages`, `GuildMembers`, `GuildVoiceStates` e `GuildMessageReactions`. Ela não salva texto de mensagens comuns; canais cujos IDs estiverem em `KIRYU_ARCHIVE_ANNOUNCEMENT_CHANNEL_IDS` têm todas as publicações e referências de anexos preservadas. Os dados são particionados por servidor e data UTC, montados como CSV e enviados como objetos privados ao Square Cloud Blob.
+
+`KIRYU_ARCHIVE_DIR` define o outbox local; por padrão é `data/archive`, ignorado pelo Git. Os arquivos JSONL locais só são removidos depois de um upload privado confirmado e apenas quando o dia terminou. Falhas de upload e CSVs abaixo do mínimo de 512 bytes continuam no disco para sincronização posterior. A frequência usa `KIRYU_ARCHIVE_SYNC_INTERVAL_MS` (cinco minutos), `KIRYU_ARCHIVE_SERVER_SNAPSHOT_INTERVAL_MS` (quinze minutos) e `KIRYU_ARCHIVE_HEARTBEAT_INTERVAL_MS` (um minuto). `SQUARECLOUD_API_KEY` precisa de `blob:read`, `blob:write` e plano ativo. O sincronizador consulta as regras do Blob e mantém os registros locais se `delete_after_days` alcançar o prefixo `Kiryu/<server_id>/`; ele nunca altera regras da conta.
+
+O Blob força hash aleatório em arquivos privados, portanto upload pelo mesmo nome não sobrescreve a versão existente. A rotina cria o novo objeto, executa `PATCH /v1/objects` com `expire: null`, grava o ID novo no estado local e só depois apaga a versão anterior. Upload direto vai até 100 MB, o SDK oficial inicia chunked acima de 90 MiB e suporta até 10 GiB; os limites de 512 bytes mínimos, 1 upload/s em Hobby/Standard e quatro uploads simultâneos são respeitados/documentados em `README.md`.
+
 ## Integridade e persistência
 
 A conexão econômica foi projetada para MongoDB standalone, sem depender de transações de replica set. Cada alteração de conta é atômica no documento do membro. Operações com mais de uma conta usam diário persistido, IDs idempotentes, marcadores de conta, compensação e recuperação pelo agendador; falhas que não podem ser compensadas ficam em `manual_review` para auditoria em `/money audit`. Estoques e lances usam reservas atômicas. A capacidade do banco não é suficiente para alegar atomicidade distribuída: os pontos de compensação e revisão manual são parte do protocolo.
