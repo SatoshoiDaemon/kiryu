@@ -32,6 +32,7 @@ async function createBot() {
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMessageReactions,
+      GatewayIntentBits.GuildInvites,
     ],
     partials: [Partials.Channel, Partials.Message, Partials.Reaction, Partials.User],
   });

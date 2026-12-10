@@ -41,6 +41,21 @@ function blobClient({ ids = ['upload-1'], updatedIds = ['permanent-1'], deleteOb
   };
 }
 
+function memoryArchiveStore(writes = []) {
+  const states = new Map();
+  return {
+    append: jest.fn(async (guildId, dataset, row, dedupeKey) => { writes.push([guildId, dataset, row, dedupeKey]); return true; }),
+    getOperationalState: jest.fn(async (guildId) => structuredClone(states.get(String(guildId)) || {})),
+    setOperationalState: jest.fn(async (guildId, state) => { states.set(String(guildId), structuredClone(state)); }),
+    commitOperationalRecords: jest.fn(async (guildId, records, state) => {
+      for (const record of records) writes.push([String(guildId), record.dataset, record.row, record.dedupeKey]);
+      states.set(String(guildId), structuredClone(state));
+      return records.length;
+    }),
+    recoverPendingOperations: jest.fn(async () => 0),
+  };
+}
+
 describe('arquivo histórico do Discord', () => {
   test('serializa CSV com IDs textuais, aspas, vírgulas e campos multilinha', () => {
     const csv = serializeCsv('announcements', [{
@@ -214,19 +229,27 @@ describe('arquivo histórico do Discord', () => {
     } finally { await fs.rm(rootDir, { recursive: true, force: true }); }
   });
 
-  test('deixa arquivos abaixo de 512 bytes no outbox até que a API possa aceitá-los', async () => {
+  test('completa CSVs pequenos com uma linha tipada de metadados sem evento fictício', async () => {
     const rootDir = await makeTempDir();
     try {
       const store = new LocalArchiveStore({ rootDir });
       const blob = blobClient();
+      let uploadedCsv = '';
+      blob.put.mockImplementation(async (snapshotPath) => {
+        uploadedCsv = await fs.readFile(snapshotPath, 'utf8');
+        return { id: 'upload-1', private: true, url: null };
+      });
       const sync = new HistoricalArchiveSync({ store, blobClient: blob, minUploadIntervalMs: 0, logger: { warn: jest.fn(), error: jest.fn() } });
       await store.append('123', 'joins', {
         timestamp_utc: '2026-12-06T12:00:00.000Z', member_id: '456', member_name: 'A', is_bot: false,
       }, 'join:1');
 
-      await expect(sync.sync()).resolves.toMatchObject({ uploaded: 0, tooSmall: 1, pending: 1 });
-      expect(blob.put).not.toHaveBeenCalled();
-      expect(await store.listDirtyPartitions()).toHaveLength(1);
+      await expect(sync.sync()).resolves.toMatchObject({ uploaded: 1, tooSmall: 0, pending: 0 });
+      expect(blob.put).toHaveBeenCalledTimes(1);
+      expect(Buffer.byteLength(uploadedCsv)).toBeGreaterThanOrEqual(512);
+      expect(uploadedCsv).toContain('file_metadata');
+      expect(uploadedCsv).toContain('square_cloud_blob_minimum_object_size');
+      expect(uploadedCsv).not.toContain('fake_member');
     } finally { await fs.rm(rootDir, { recursive: true, force: true }); }
   });
 
@@ -276,7 +299,7 @@ describe('arquivo histórico do Discord', () => {
 
   test('captura mensagens sem conteúdo comum e guarda conteúdo somente em canais de anúncios', async () => {
     const writes = [];
-    const store = { append: jest.fn(async (...args) => { writes.push(args); return true; }) };
+    const store = memoryArchiveStore(writes);
     const client = { channels: { cache: new Map() } };
     const collector = new HistoricalArchiveCollector({
       client, guildId: '123', store, sync: { sync: jest.fn() }, announcementChannelIds: ['20'],
@@ -292,7 +315,7 @@ describe('arquivo histórico do Discord', () => {
     };
     await collector.recordMessage(message);
 
-    expect(writes).toHaveLength(2);
+    expect(writes).toHaveLength(3);
     expect(writes[0][1]).toBe('messages');
     expect(writes[0][2]).toMatchObject({
       timestamp_utc: '2026-12-06T11:59:00.000Z', message_id: '000123', author_id: '000456', author_is_bot: true,
@@ -302,16 +325,23 @@ describe('arquivo histórico do Discord', () => {
     expect(writes[1][1]).toBe('announcements');
     expect(writes[1][2].content).toBe('Publicação, com detalhes\nsegunda linha');
     expect(writes[1][2].attachments_json[0]).toMatchObject({ id: '000999', filename: 'update.pdf' });
+    expect(writes[2][1]).toBe('activation');
+    expect(writes[2][2]).toMatchObject({ activation_status: 'unknown_tenure', join_id: null, is_webhook: false, is_system_message: false });
 
     await collector.recordMessage({ ...message, id: 'other-server-message', guildId: '999' });
-    expect(writes).toHaveLength(2);
+    expect(writes).toHaveLength(3);
     expect(createMessageRecord(message, Date.now())).not.toHaveProperty('content');
   });
 
   test('coleta joins, leaves, reações, voz, cargos e snapshots anteriores/posteriores de canais', async () => {
     const writes = [];
-    const store = { append: jest.fn(async (...args) => { writes.push(args); return true; }) };
-    const client = { channels: { cache: new Map([
+    const store = memoryArchiveStore(writes);
+    const guild = {
+      id: '123', features: [],
+      members: { me: { permissions: { has: () => true } } },
+      invites: { fetch: jest.fn(async () => new Map()) },
+    };
+    const client = { guilds: { cache: new Map([['123', guild]]) }, channels: { cache: new Map([
       ['10', { id: '10', name: 'voice-old' }],
       ['11', { id: '11', name: 'voice-new' }],
     ]) } };
@@ -342,14 +372,17 @@ describe('arquivo histórico do Discord', () => {
     });
 
     const byDataset = Object.fromEntries(writes.map(([, dataset, row]) => [dataset + (dataset === 'roles' ? ':' + row.action : ''), row]));
-    expect(writes.map(([, dataset]) => dataset)).toEqual(['joins', 'leaves', 'roles', 'reactions', 'voice', 'channels']);
-    expect(writes[0][2]).toMatchObject({ member_id: '000456', account_created_at_utc: '2020-01-01T00:00:00.000Z', pending: false });
+    const eventWrites = writes.filter(([, dataset]) => ['joins', 'leaves', 'roles', 'reactions', 'voice', 'channels'].includes(dataset));
+    expect(eventWrites.map(([, dataset]) => dataset)).toEqual(['joins', 'leaves', 'roles', 'reactions', 'voice', 'channels']);
+    expect(eventWrites[0][2]).toMatchObject({ member_id: '000456', account_created_at_utc: '2020-01-01T00:00:00.000Z', pending: false });
+    expect(eventWrites[0][2].join_id).toMatch(/^join_[a-f0-9]{32}$/);
+    expect(eventWrites[1][2].join_id).toBe(eventWrites[0][2].join_id);
     expect(byDataset['roles:added']).toMatchObject({ member_id: '000456', role_id: '2', role_name: 'Member' });
-    expect(writes[3][2]).toMatchObject({ action: 'added', message_id: '000789', emoji_id: '000999', user_id: '000456' });
-    expect(writes[4][2]).toMatchObject({ action: 'move', old_channel_id: '10', old_channel_name: 'voice-old', new_channel_id: '11', new_channel_name: 'voice-new' });
-    expect(writes[5][2]).toMatchObject({ action: 'updated', channel_name: 'announcements' });
-    expect(writes[5][2].before_json.topic).toBe('antes');
-    expect(writes[5][2].after_json.topic).toBe('depois');
+    expect(eventWrites[3][2]).toMatchObject({ action: 'added', message_id: '000789', emoji_id: '000999', user_id: '000456' });
+    expect(eventWrites[4][2]).toMatchObject({ action: 'move', old_channel_id: '10', old_channel_name: 'voice-old', new_channel_id: '11', new_channel_name: 'voice-new' });
+    expect(eventWrites[5][2]).toMatchObject({ action: 'updated', channel_name: 'announcements' });
+    expect(eventWrites[5][2].before_json.topic).toBe('antes');
+    expect(eventWrites[5][2].after_json.topic).toBe('depois');
   });
 
   test('marca a contagem de bots como parcial quando o cache de membros é incompleto', () => {
@@ -361,6 +394,24 @@ describe('arquivo histórico do Discord', () => {
     expect(createServerRecord(guild, Date.parse('2026-12-06T12:00:00.000Z'))).toMatchObject({
       server_name: 'Kiryu test', member_count: 10, bot_count: 1, bot_count_complete: false,
     });
+  });
+
+  test('falha na observação de convites não impede a sincronização dos outros arquivos históricos', async () => {
+    const logger = { warn: jest.fn(), error: jest.fn() };
+    const collector = new HistoricalArchiveCollector({
+      client: { guilds: { cache: new Map() } },
+      guildId: '123',
+      store: memoryArchiveStore(),
+      sync: { sync: jest.fn() },
+      now: () => Date.parse('2026-12-06T12:00:00.000Z'),
+      logger,
+    });
+    collector.acquisition.tick = jest.fn().mockRejectedValue(new Error('invite endpoint unavailable'));
+    collector.safeSync = jest.fn().mockResolvedValue({ uploaded: 1, pending: 0 });
+
+    await expect(collector.tick()).resolves.toEqual({ uploaded: 1, pending: 0 });
+    expect(collector.safeSync).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('observação de convites falhou'));
   });
 
   test('registra inicialização, lacuna após queda e encerramento limpo', async () => {

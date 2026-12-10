@@ -55,6 +55,9 @@ const config = {
     syncIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_SYNC_INTERVAL_MS, 300000, 30000),
     serverSnapshotIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_SERVER_SNAPSHOT_INTERVAL_MS, 900000, 60000),
     heartbeatIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_HEARTBEAT_INTERVAL_MS, 60000, 15000),
+    inviteSnapshotIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_INVITE_SNAPSHOT_INTERVAL_MS, 900000, 60000),
+    inviteJoinDebounceMs: positiveInteger(process.env.KIRYU_ARCHIVE_INVITE_JOIN_DEBOUNCE_MS, 350, 0),
+    inviteReadMinimumIntervalMs: positiveInteger(process.env.KIRYU_ARCHIVE_INVITE_READ_INTERVAL_MS, 1000, 0),
   },
 };
 

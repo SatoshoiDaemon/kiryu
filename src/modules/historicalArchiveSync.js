@@ -110,7 +110,7 @@ class HistoricalArchiveSync {
     for (const partition of partitions) {
       let snapshot;
       try {
-        snapshot = await this.store.createCsvSnapshot(partition);
+        snapshot = await this.store.createCsvSnapshot(partition, { minimumBytes: this.minimumObjectBytes });
         if (snapshot.byteLength < this.minimumObjectBytes) {
           tooSmallCount += 1;
           await fs.rm(snapshot.path, { force: true });

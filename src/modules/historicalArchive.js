@@ -3,6 +3,7 @@ const config = require('../config');
 const logger = require('../logger');
 const { LocalArchiveStore } = require('./historicalArchiveStore');
 const { HistoricalArchiveSync, blobErrorCode } = require('./historicalArchiveSync');
+const { HistoricalAcquisitionCollector } = require('./historicalAcquisition');
 
 function isoTimestamp(value, fallback = Date.now()) {
   const timestamp = value instanceof Date ? value.getTime() : value === null || value === undefined ? Number(fallback) : new Date(value).getTime();
@@ -215,6 +216,16 @@ class HistoricalArchiveCollector {
     this.logger = log;
     this.store = store || new LocalArchiveStore({ rootDir: rootDir || path.join(process.cwd(), 'data', 'archive') });
     this.syncService = sync || new HistoricalArchiveSync({ store: this.store, logger: log });
+    this.acquisition = new HistoricalAcquisitionCollector({
+      store: this.store,
+      client,
+      guildId: this.guildId,
+      now,
+      logger: log,
+      snapshotIntervalMs: settings.inviteSnapshotIntervalMs || settings.serverSnapshotIntervalMs,
+      joinDebounceMs: settings.inviteJoinDebounceMs,
+      minimumInviteReadIntervalMs: settings.inviteReadMinimumIntervalMs,
+    });
     this.timers = [];
     this.shardListeners = [];
     this.tickPromise = null;
@@ -238,20 +249,25 @@ class HistoricalArchiveCollector {
       const announcement = createAnnouncementRecord(message, this.now());
       await this.record('announcements', announcement, 'announcement:' + String(message.id));
     }
+    await this.acquisition.recordFirstMessage(message, row);
     return result;
   }
 
   async recordMemberJoin(member) {
     if (String(member.guild?.id || member.guildId || '') !== this.guildId) return false;
     const row = memberRecord(member, this.now());
-    return this.record('joins', row, 'join:' + row.member_id + ':' + row.timestamp_utc);
+    return this.acquisition.recordMemberJoin(member, row, row.timestamp_utc);
   }
 
   async recordMemberLeave(member) {
     if (String(member.guild?.id || member.guildId || '') !== this.guildId) return false;
     const row = memberRecord(member, this.now());
-    return this.record('leaves', row, 'leave:' + row.member_id + ':' + row.timestamp_utc);
+    return this.acquisition.recordMemberLeave(member, row, row.timestamp_utc);
   }
+
+  async recordInviteCreate(invite) { return this.acquisition.recordInviteCreate(invite); }
+
+  async recordInviteDelete(invite) { return this.acquisition.recordInviteDelete(invite); }
 
   async recordReaction(reaction, user, action) {
     const message = reaction.message;
@@ -407,6 +423,9 @@ class HistoricalArchiveCollector {
         await this.recordServerSnapshot();
         this.lastServerSnapshotAt = now;
       }
+      await this.acquisition.tick().catch((error) => {
+        this.logger.warn('A observação de convites falhou; os demais dados históricos continuam sendo sincronizados (' + blobErrorCode(error) + ').');
+      });
       return this.safeSync();
     })().finally(() => { this.tickPromise = null; });
     return this.tickPromise;
@@ -415,8 +434,31 @@ class HistoricalArchiveCollector {
   async start() {
     if (this.started) return this;
     if (!this.settings.enabled) return this;
-    await this.store.init();
     this.started = true;
+    await this.store.init();
+    this.addShardListener('shardDisconnect', (closeEvent, shardId) => {
+      this.acquisition.markObservationGap('gateway_disconnected', { shard_id: shardId, code: closeEvent?.code ?? null }).catch(() => {});
+      this.recordUptime('gateway_disconnected', shardId, cleanDetails(closeEvent)).catch(() => {});
+    });
+    this.addShardListener('shardReconnecting', (shardId) => {
+      this.recordUptime('gateway_reconnecting', shardId).catch(() => {});
+    });
+    this.addShardListener('shardReady', (shardId, unavailableGuilds) => {
+      this.acquisition.markObservationGap('gateway_reidentified', { shard_id: shardId })
+        .then(() => this.acquisition.reconnectAfterGap('gateway_reidentified_baseline'))
+        .catch(() => {});
+      this.recordUptime('gateway_reconnected', shardId, {
+        mode: 'identify',
+        unavailable_guild_count: unavailableGuilds?.size ?? null,
+      }).catch(() => {});
+    });
+    this.addShardListener('shardResume', (shardId, replayedEvents) => {
+      this.recordUptime('gateway_reconnected', shardId, { replayed_events: Number.isFinite(replayedEvents) ? replayedEvents : null }).catch(() => {});
+      this.acquisition.reconnectAfterGap('gateway_resume_baseline').catch(() => {});
+    });
+    await this.acquisition.begin().catch((error) => {
+      this.logger.warn('O estado de aquisição não foi restaurado; o arquivo histórico do servidor seguirá ativo (' + blobErrorCode(error) + ').');
+    });
     const previous = await this.store.getRuntimeState();
     const now = this.now();
     const nowUtc = this.timestamp();
@@ -431,22 +473,6 @@ class HistoricalArchiveCollector {
     await this.recordServerSnapshot();
     this.lastServerSnapshotAt = now;
 
-    this.addShardListener('shardDisconnect', (closeEvent, shardId) => {
-      this.recordUptime('gateway_disconnected', shardId, cleanDetails(closeEvent)).catch(() => {});
-    });
-    this.addShardListener('shardReconnecting', (shardId) => {
-      this.recordUptime('gateway_reconnecting', shardId).catch(() => {});
-    });
-    this.addShardListener('shardReady', (shardId, unavailableGuilds) => {
-      this.recordUptime('gateway_reconnected', shardId, {
-        mode: 'identify',
-        unavailable_guild_count: unavailableGuilds?.size ?? null,
-      }).catch(() => {});
-    });
-    this.addShardListener('shardResume', (shardId, replayedEvents) => {
-      this.recordUptime('gateway_reconnected', shardId, { replayed_events: Number.isFinite(replayedEvents) ? replayedEvents : null }).catch(() => {});
-    });
-
     this.timers.push(setInterval(() => { this.heartbeat().catch(() => {}); }, this.settings.heartbeatIntervalMs));
     this.timers.push(setInterval(() => { this.tick().catch(() => {}); }, this.settings.syncIntervalMs));
     for (const timer of this.timers) timer.unref?.();
@@ -460,6 +486,9 @@ class HistoricalArchiveCollector {
     this.timers = [];
     for (const [event, listener] of this.shardListeners) this.client.off(event, listener);
     this.shardListeners = [];
+    await this.acquisition.stop().catch((error) => {
+      this.logger.warn('A aquisição não concluiu sua sincronização final (' + blobErrorCode(error) + ').');
+    });
     await this.recordUptime(reason, null, {});
     await this.store.setRuntimeState({ cleanShutdown: true, lastHeartbeatUtc: this.timestamp(), lastShutdownUtc: this.timestamp() });
     await Promise.all([...this.store.fileQueues.values()]);

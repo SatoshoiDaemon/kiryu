@@ -6,8 +6,8 @@ const { once } = require('node:events');
 
 const SCHEMAS = Object.freeze({
   messages: ['server_id', 'timestamp_utc', 'message_id', 'author_id', 'author_name', 'author_global_name', 'channel_id', 'channel_name', 'category_id', 'category_name', 'author_is_bot', 'reply_to_message_id', 'attachment_count'],
-  joins: ['server_id', 'timestamp_utc', 'member_id', 'member_name', 'member_global_name', 'nickname', 'account_created_at_utc', 'is_bot', 'joined_at_utc', 'role_ids_json', 'pending'],
-  leaves: ['server_id', 'timestamp_utc', 'member_id', 'member_name', 'member_global_name', 'nickname', 'account_created_at_utc', 'is_bot', 'joined_at_utc', 'role_ids_json', 'pending'],
+  joins: ['server_id', 'timestamp_utc', 'member_id', 'member_name', 'member_global_name', 'nickname', 'account_created_at_utc', 'is_bot', 'joined_at_utc', 'role_ids_json', 'pending', 'join_id', 'invite_code', 'invite_creator_id', 'invite_creator_name', 'invite_created_at_utc', 'invite_channel_id', 'invite_channel_name', 'source_type', 'attribution_method', 'attribution_certainty', 'attribution_evidence_json', 'observation_status'],
+  leaves: ['server_id', 'timestamp_utc', 'member_id', 'member_name', 'member_global_name', 'nickname', 'account_created_at_utc', 'is_bot', 'joined_at_utc', 'role_ids_json', 'pending', 'join_id', 'join_timestamp_utc', 'leave_timestamp_utc', 'observation_status'],
   announcements: ['server_id', 'timestamp_utc', 'message_id', 'author_id', 'author_name', 'author_global_name', 'channel_id', 'channel_name', 'content', 'attachments_json', 'reply_to_message_id'],
   reactions: ['server_id', 'timestamp_utc', 'action', 'message_id', 'channel_id', 'channel_name', 'user_id', 'user_name', 'is_bot', 'emoji_id', 'emoji_name', 'emoji_animated', 'emoji_identifier'],
   voice: ['server_id', 'timestamp_utc', 'action', 'member_id', 'member_name', 'is_bot', 'old_channel_id', 'old_channel_name', 'new_channel_id', 'new_channel_name', 'self_mute', 'self_deaf', 'self_video', 'streaming'],
@@ -15,7 +15,13 @@ const SCHEMAS = Object.freeze({
   channels: ['server_id', 'timestamp_utc', 'action', 'channel_id', 'channel_name', 'channel_type', 'before_json', 'after_json'],
   server: ['server_id', 'timestamp_utc', 'server_name', 'member_count', 'bot_count', 'bot_count_complete', 'channel_count', 'role_count', 'boost_count', 'boost_level', 'owner_id', 'preferred_locale', 'verification_level', 'vanity_url_code', 'description', 'metadata_json'],
   uptime: ['server_id', 'timestamp_utc', 'event', 'shard_id', 'previous_heartbeat_utc', 'details_json'],
+  invites: ['server_id', 'timestamp_utc', 'event_type', 'observation_source', 'invite_code', 'creator_id', 'creator_name', 'channel_id', 'channel_name', 'created_at_utc', 'expires_at_utc', 'max_uses', 'uses_before', 'uses_after', 'temporary', 'is_vanity', 'metadata_json', 'evidence_json', 'archive_row_kind', 'archive_metadata_json'],
+  activation: ['server_id', 'timestamp_utc', 'member_id', 'member_name', 'join_id', 'join_timestamp_utc', 'message_timestamp_utc', 'message_id', 'channel_id', 'channel_name', 'category_id', 'category_name', 'is_bot', 'is_system_message', 'is_webhook', 'webhook_id', 'activation_status', 'observation_status', 'candidate_join_id', 'archive_row_kind', 'archive_metadata_json'],
 });
+
+for (const schema of Object.values(SCHEMAS)) {
+  if (!schema.includes('archive_row_kind')) schema.push('archive_row_kind', 'archive_metadata_json');
+}
 
 function csvCell(value) {
   if (value === null || value === undefined) return '';
@@ -27,7 +33,9 @@ function serializeCsv(dataset, records) {
   const columns = SCHEMAS[dataset];
   if (!columns) throw new RangeError('Tipo de arquivo histórico desconhecido: ' + dataset);
   const lines = [columns.map(csvCell).join(',')];
-  for (const record of records) lines.push(columns.map((column) => csvCell(record[column])).join(','));
+  for (const record of records) {
+    lines.push(columns.map((column) => csvCell(record[column] ?? (column === 'archive_row_kind' ? 'event' : null))).join(','));
+  }
   return lines.join('\r\n') + '\r\n';
 }
 
@@ -47,7 +55,7 @@ class LocalArchiveStore {
     if (!rootDir) throw new TypeError('rootDir é obrigatório para o arquivo histórico local.');
     this.rootDir = path.resolve(rootDir);
     this.statePath = path.join(this.rootDir, 'sync-state.json');
-    this.state = { version: 1, remoteObjects: {}, runtime: { cleanShutdown: true, lastHeartbeatUtc: null } };
+    this.state = { version: 1, remoteObjects: {}, runtime: { cleanShutdown: true, lastHeartbeatUtc: null }, operationsByGuild: {}, pendingOperations: {} };
     this.initPromise = null;
     this.stateQueue = Promise.resolve();
     this.fileQueues = new Map();
@@ -74,6 +82,8 @@ class LocalArchiveStore {
             version: 1,
             remoteObjects: loaded.remoteObjects || {},
             runtime: { cleanShutdown: true, lastHeartbeatUtc: null, ...(loaded.runtime || {}) },
+            operationsByGuild: loaded.operationsByGuild || {},
+            pendingOperations: loaded.pendingOperations || {},
           };
         }
         await this.cleanupSnapshots();
@@ -154,7 +164,7 @@ class LocalArchiveStore {
 
   async append(guildId, dataset, record, dedupeKey) {
     await this.init();
-    const row = { ...record, server_id: String(guildId) };
+    const row = { ...record, server_id: String(guildId), archive_row_kind: record.archive_row_kind || 'event' };
     const partition = this.partitionPath(guildId, row.timestamp_utc, dataset);
     const dateKey = [partition.year, partition.month, partition.day].join('-');
     this.pruneIndexes(partition.guildId, dateKey);
@@ -238,7 +248,7 @@ class LocalArchiveStore {
     return removed;
   }
 
-  async createCsvSnapshot(partition) {
+  async createCsvSnapshot(partition, { minimumBytes = 0 } = {}) {
     await this.init();
     return this.enqueueFile(partition.filePath, async () => {
       await this.loadIndex(partition.filePath);
@@ -249,6 +259,7 @@ class LocalArchiveStore {
       const snapshotPath = path.join(directory, crypto.randomUUID() + '-' + partition.dataset + '.csv');
       const hash = crypto.createHash('sha256');
       let byteLength = 0;
+      let dataRows = 0;
       const output = fs.createWriteStream(snapshotPath, { flags: 'wx', mode: 0o600 });
       output.on('error', () => {});
       const write = async (content) => {
@@ -270,7 +281,8 @@ class LocalArchiveStore {
               const line = data.subarray(start, newline).toString('utf8');
               if (line) {
                 const entry = JSON.parse(line);
-                await write(SCHEMAS[partition.dataset].map((column) => csvCell(entry.row?.[column])).join(',') + '\r\n');
+                await write(SCHEMAS[partition.dataset].map((column) => csvCell(entry.row?.[column] ?? (column === 'archive_row_kind' ? 'event' : null))).join(',') + '\r\n');
+                dataRows += 1;
               }
               start = newline + 1;
             }
@@ -278,11 +290,20 @@ class LocalArchiveStore {
           }
         }
         if (pending.length) throw new Error('O arquivo local terminou com um registro incompleto.');
+        let padded = false;
+        if (dataRows > 0 && byteLength < minimumBytes) {
+          const metadata = { reason: 'square_cloud_blob_minimum_object_size', minimum_bytes: minimumBytes, data_rows: dataRows, padding: '' };
+          const row = () => SCHEMAS[partition.dataset].map((column) => csvCell(column === 'archive_row_kind' ? 'file_metadata' : column === 'archive_metadata_json' ? metadata : null)).join(',');
+          const baseLength = byteLength + Buffer.byteLength('\r\n' + row(), 'utf8');
+          metadata.padding = '0'.repeat(Math.max(0, minimumBytes - baseLength));
+          await write('\r\n' + row());
+          padded = true;
+        }
         await new Promise((resolve, reject) => {
           output.once('error', reject);
           output.end(resolve);
         });
-        return { path: snapshotPath, sourceOffset, byteLength, sha256: hash.digest('hex') };
+        return { path: snapshotPath, sourceOffset, byteLength, sha256: hash.digest('hex'), dataRows, padded };
       } catch (error) {
         output.destroy();
         await fsp.rm(snapshotPath, { force: true }).catch(() => {});
@@ -295,6 +316,51 @@ class LocalArchiveStore {
     await this.init();
     await this.stateQueue;
     return this.state.remoteObjects[objectKey] ? structuredClone(this.state.remoteObjects[objectKey]) : null;
+  }
+
+  async getOperationalState(guildId) {
+    await this.init();
+    await this.stateQueue;
+    return structuredClone(this.state.operationsByGuild[String(guildId)] || { inviteBaselineValid: false, invites: {}, vanity: null, deletedInviteCandidates: [], memberStays: {} });
+  }
+
+  async setOperationalState(guildId, operationalState) {
+    return this.updateState((state) => {
+      state.operationsByGuild ||= {};
+      state.operationsByGuild[String(guildId)] = structuredClone(operationalState);
+    });
+  }
+
+  async recoverPendingOperations() {
+    await this.init();
+    await this.stateQueue;
+    const pending = Object.entries(this.state.pendingOperations || {}).map(([id, operation]) => ({ id, ...structuredClone(operation) }));
+    for (const operation of pending) {
+      for (const record of operation.records || []) await this.append(operation.guildId, record.dataset, record.row, record.dedupeKey);
+      await this.updateState((state) => {
+        state.operationsByGuild ||= {};
+        state.operationsByGuild[String(operation.guildId)] = operation.operationalState;
+        delete state.pendingOperations[operation.id];
+      });
+    }
+    return pending.length;
+  }
+
+  async commitOperationalRecords(guildId, records, operationalState) {
+    await this.init();
+    await this.recoverPendingOperations();
+    const id = crypto.randomUUID();
+    await this.updateState((state) => {
+      state.pendingOperations ||= {};
+      state.pendingOperations[id] = { guildId: String(guildId), records: structuredClone(records), operationalState: structuredClone(operationalState) };
+    });
+    for (const record of records) await this.append(guildId, record.dataset, record.row, record.dedupeKey);
+    await this.updateState((state) => {
+      state.operationsByGuild ||= {};
+      state.operationsByGuild[String(guildId)] = structuredClone(operationalState);
+      delete state.pendingOperations[id];
+    });
+    return records.length;
   }
 
   updateState(mutator) {
