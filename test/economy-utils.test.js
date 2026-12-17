@@ -28,9 +28,9 @@ describe('regras puras da economia', () => {
   });
 
   test('define XP acumulado preservando a fórmula e pode fixar um nível', () => {
-    expect(setTotalXp({ level: 0, xp: 0 }, 300)).toEqual({ level: 2, xp: 0, totalXp: 300 });
-    expect(setTotalXp({ level: 0, xp: 0 }, 299)).toEqual({ level: 1, xp: 199, totalXp: 299 });
-    expect(setLevel({ level: 4, xp: 350 }, 2)).toEqual({ level: 2, xp: 299, levelsChanged: -2 });
+    expect(setTotalXp({ level: 0, xp: 0 }, 300)).toEqual({ level: 2, xp: 60, totalXp: 300 });
+    expect(setTotalXp({ level: 0, xp: 0 }, 299)).toEqual({ level: 2, xp: 59, totalXp: 299 });
+    expect(setLevel({ level: 4, xp: 350 }, 2)).toEqual({ level: 2, xp: 179, levelsChanged: -2 });
   });
 
   test('gera períodos diários, semanais e intervalos de calendário em UTC', () => {

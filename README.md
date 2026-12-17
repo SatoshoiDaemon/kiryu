@@ -72,6 +72,8 @@ O Discord só admite `/xp level` como um grupo quando há um subcomando abaixo d
 
 ## Configuração
 
+A curva de XP v2, a comparação de impacto e o procedimento de migração estão em [docs/xp-progression.md](docs/xp-progression.md).
+
 `/config` organiza as opções persistentes em seções navegáveis. A equipe administra pelos controles nativos do Discord sempre que o valor é uma escolha fixa; modais são usados para textos, limites numéricos e intervalos personalizados.
 
 - **Experiência e níveis:** XP por mensagem/voz, cooldowns, intervalos, canais excluídos, multiplicadores por cargo e empilhamento; notificações de subida de nível ativáveis, modelo com `{member}`, `{level}` e `{xp}` e canal de texto dedicado selecionado pelo Discord. Sem canal configurado, nenhum anúncio aparece nas conversas. A Kiryu valida Ver canal/Enviar mensagens e ignora destinos removidos ou inacessíveis sem alterar o XP concedido.
