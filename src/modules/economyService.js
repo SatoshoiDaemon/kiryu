@@ -120,6 +120,8 @@ async function applyAccountMutation({ guildId, userId, operationKey, inc = {}, s
 }
 
 async function clearEconomicOperationMarkers(operation, execution) {
+  // Reward markers remain on the account so a delayed concurrent replay cannot credit twice.
+  if (operation.kind === 'giveaway_reward') return;
   const keys = (execution?.legs || []).map((_, index) => operation._id + ':leg:' + index)
     .concat(operation._id + ':compensation');
   if (keys.length && EconomyAccount?.updateMany) {
@@ -288,6 +290,27 @@ async function adjustFragments({ guildId, actorId, userId, amount, operation = '
   const deltas = { walletDelta: accountType === 'wallet' ? delta : 0, bankDelta: accountType === 'bank' ? delta : 0 };
   await auditAfterAccountUpdate({ guildId, actorId, userId, operation, currency: 'fragments', amount, ...deltas, details: { mode, accountType, previous: previous?.[balancePath] || 0, result: account[balancePath] } });
   return account.toObject ? account.toObject() : account;
+}
+
+async function grantGiveawayBalance({ guildId, userId, type, resourceId, amount, operationId }) {
+  assertAmount(amount, 'Quantidade');
+  if (!['fragments', 'orbs'].includes(type) || (type === 'orbs' && !ORB_TYPES.includes(resourceId))) throw new RangeError('Recompensa inválida.');
+  const limits = economyLimits(await getSettings(guildId));
+  const path = type === 'fragments' ? 'wallet' : 'orbs.' + resourceId;
+  const guards = type === 'fragments'
+    ? { wallet: { $lte: limits.wallet - amount }, ...walletCapacityGuard(limits.wallet, amount) }
+    : { [path]: { $lte: MAX_BALANCE - amount } };
+  return runEconomicOperation({
+    operationId, guildId, kind: 'giveaway_reward',
+    request: { userId, type, resourceId: resourceId || '', amount },
+    execution: {
+      legs: [{ userId, inc: { [path]: amount }, guards, failure: 'O saldo máximo permitido seria ultrapassado.' }],
+      transactions: [{ guildId, actorId: userId, userId, operation: 'giveaway_reward', currency: type,
+        amount, walletDelta: type === 'fragments' ? amount : 0, orbType: type === 'orbs' ? resourceId : null,
+        orbDelta: type === 'orbs' ? { [resourceId]: amount } : null, details: { operationId } }],
+      result: { userId, amount },
+    },
+  });
 }
 
 async function adjustOrbs({ guildId, actorId, userId, type, amount, operation = 'admin_orbs_add', mode = 'add' }) {
@@ -1202,5 +1225,5 @@ module.exports = {
   listInventory, useInventoryItem, deliverItem, removeInventoryItems, getClaimableRules,
   claimCollectRules, listTransactions, deleteCatalogItem,
   claimAdventure, claimCrime, claimPassiveIncome, getMoneyLeaderboard, getEconomicAudit, adjustRoleFragments, applyAccountMutation, runEconomicOperation, resumeEconomicOperation, replayPendingEconomicOperations,
-  addInventoryEntry,
+  addInventoryEntry, grantGiveawayBalance,
 };

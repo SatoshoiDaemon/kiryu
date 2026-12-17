@@ -20,7 +20,7 @@ describe('tarefas comunitárias persistentes', () => {
   });
 
   test('persiste estados ativos e finalizados em coleções com índice por vencimento', () => {
-    expect(Giveaway.schema.path('status').enumValues).toEqual(['active', 'ending', 'ended', 'cancelled']);
+    expect(Giveaway.schema.path('status').enumValues).toEqual(['publishing', 'active', 'ending', 'ended', 'cancelled']);
     expect(Giveaway.schema.indexes().some(([keys]) => keys.status === 1 && keys.endsAt === 1)).toBe(true);
   });
 });

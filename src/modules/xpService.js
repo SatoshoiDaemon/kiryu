@@ -1,5 +1,6 @@
 const { randomInt } = require('node:crypto');
-const { GuildConfig, UserXp } = require('../database');
+const { GuildConfig, UserXp, AdminAudit } = require('../database');
+const { createHash } = require('node:crypto');
 const rules = require('./xp');
 
 const queues = new Map();
@@ -58,13 +59,14 @@ async function getProfile(guildId, userId) {
 
 async function updateProfile(guildId, userId, operation) {
   return serialize(guildId + ':' + userId, async () => {
-    const profile = await getOrCreateProfile(guildId, userId);
-    const previousLevel = profile.level;
-    const result = operation({ level: profile.level, xp: profile.xp });
-    profile.level = result.level;
-    profile.xp = result.xp;
-    await profile.save();
-    return { ...result, previousLevel, level: profile.level, xp: profile.xp };
+    for (;;) {
+      const profile = await getOrCreateProfile(guildId, userId);
+      const previousLevel = profile.level;
+      const result = operation({ level: profile.level, xp: profile.xp });
+      const saved = await UserXp.findOneAndUpdate({ _id: profile._id, level: profile.level, xp: profile.xp },
+        { $set: { level: result.level, xp: result.xp } }, { returnDocument: 'after' });
+      if (saved) return { ...result, previousLevel, level: saved.level, xp: saved.xp };
+    }
   });
 }
 
@@ -75,6 +77,23 @@ async function grantXp(guildId, userId, amount, member = null, { applyBuff = tru
   const xpAdded = Math.floor(baseXp * multiplier);
   const result = await updateProfile(guildId, userId, (profile) => rules.addXp(profile, xpAdded));
   return { ...result, baseXp, multiplier };
+}
+
+async function grantGiveawayXp(guildId, userId, amount, operationId) {
+  if (!Number.isSafeInteger(amount) || amount < 1) throw new RangeError('XP inválido.');
+  for (;;) {
+    const profile = await getOrCreateProfile(guildId, userId);
+    if (profile.rewardKeys?.includes(operationId)) break;
+    const result = rules.addXp(profile, amount);
+    const saved = await UserXp.findOneAndUpdate({
+      _id: profile._id, level: profile.level, xp: profile.xp, rewardKeys: { $ne: operationId },
+    }, { $set: { level: result.level, xp: result.xp }, $addToSet: { rewardKeys: operationId } }, { returnDocument: 'after' });
+    if (saved) break;
+  }
+  const auditId = createHash('sha256').update(operationId).digest('hex').slice(0, 24);
+  await AdminAudit.updateOne({ _id: auditId }, { $setOnInsert: {
+    guildId, actorId: userId, targetId: userId, operation: 'giveaway_xp', details: { amount, operationId },
+  } }, { upsert: true });
 }
 
 async function subtractXp(guildId, userId, amount) {
@@ -126,7 +145,7 @@ module.exports = {
   getGuildConfig,
   getMultiplier,
   getProfile,
-  grantXp,
+  grantXp, grantGiveawayXp,
   subtractXp,
   grantLevels,
   subtractLevels,
