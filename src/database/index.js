@@ -92,6 +92,8 @@ async function initializeDatabase() {
   const models = [UserXp, GuildConfig, EconomyAccount, EconomyItem, EconomyInventory, EconomyTransaction, EconomySettings, EconomyCollectRule, EconomyClaim, EconomyOperation, MarketListing, TradeSession, Auction, GameSession, MemberProfile, BadgeDefinition, AIUsage, AIQuotaCounter, BlobObject, Reminder, CommunityPoll, Giveaway, AfkStatus, AdminAudit, ManagedMessage];
   await Promise.all(models.map((model) => model.createCollection().catch(ignoreNamespaceExists)));
   await Promise.all(models.map((model) => model.createIndexes()));
+  const migration = await require('../modules/xpMigration').migrateAllProfiles(UserXp, AdminAudit);
+  logger.info('Curva de XP v2 verificada; perfis migrados: ' + migration.migratedProfiles + '.');
   if (config.guildId) {
     const [guildConfig, seeded] = await Promise.all([
       GuildConfig.findById(config.guildId).lean(),

@@ -6,6 +6,9 @@ const userXpSchema = new mongoose.Schema({
   level: { type: Number, default: 0, min: 0 },
   xp: { type: Number, default: 0, min: 0 },
   rewardKeys: { type: [String], default: [] },
+  // Missing versions and version 1 are legacy profiles.
+  xpCurveVersion: { type: Number, default: 1 },
+  xpMigration: { type: mongoose.Schema.Types.Mixed, default: undefined },
 }, { timestamps: true, versionKey: false });
 
 userXpSchema.index({ guildId: 1, userId: 1 }, { unique: true });

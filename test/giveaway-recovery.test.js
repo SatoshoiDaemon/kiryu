@@ -71,7 +71,7 @@ test('revalida cargos no encerramento e exclui quem perdeu o requisito', async (
 
 test('XP concedido uma vez mesmo após falha na auditoria, sem multiplicador', async () => {
   const { UserXp, AdminAudit } = require('../src/database');
-  const profile = { _id: 'profile', level: 0, xp: 90, rewardKeys: [] };
+  const profile = { _id: 'profile', level: 0, xp: 90, xpCurveVersion: 2, rewardKeys: [] };
   jest.spyOn(UserXp, 'findOne').mockImplementation(async () => ({ ...profile, rewardKeys: [...profile.rewardKeys] }));
   const mutate = jest.spyOn(UserXp, 'findOneAndUpdate').mockImplementation(async (_filter, update) => {
     Object.assign(profile, update.$set);

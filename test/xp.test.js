@@ -8,7 +8,7 @@ const {
 } = require('../src/modules/xp');
 
 describe('progressão de experiência', () => {
-  test.each([[0, 100], [1, 200], [2, 300], [10, 1100], [50, 5100], [100, 10100]])(
+  test.each([[0, 100], [1, 140], [2, 180], [10, 500], [50, 2100], [100, 4100]])(
     'nível %i exige %i XP',
     (level, expected) => expect(requiredXP(level)).toBe(expected),
   );
@@ -18,11 +18,11 @@ describe('progressão de experiência', () => {
   });
 
   test('concede vários níveis em uma única alteração', () => {
-    expect(addXp({ level: 0, xp: 0 }, 650)).toMatchObject({ level: 3, xp: 50, levelsGained: 3 });
+    expect(addXp({ level: 0, xp: 0 }, 650)).toMatchObject({ level: 4, xp: 10, levelsGained: 4 });
   });
 
   test('remove XP atravessando níveis anteriores', () => {
-    expect(removeXp({ level: 2, xp: 10 }, 50)).toMatchObject({ level: 1, xp: 160, levelsLost: 1, xpRemoved: 50 });
+    expect(removeXp({ level: 2, xp: 10 }, 50)).toMatchObject({ level: 1, xp: 100, levelsLost: 1, xpRemoved: 50 });
   });
 
   test('não deixa XP ou nível negativos ao remover mais XP que o saldo', () => {
