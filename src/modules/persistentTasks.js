@@ -58,52 +58,7 @@ function giveawayComponents(giveaway, disabled = false) {
   )];
 }
 
-async function announceGiveawayResult(client, giveaway) {
-  if (giveaway.announcementSentAt) return;
-  try {
-    const channel = await client.channels.fetch(giveaway.channelId).catch(() => null);
-    if (!channel?.isTextBased?.()) return;
-    const message = await channel.messages.fetch(giveaway.messageId).catch(() => null);
-    if (!message) return;
-    const mentions = giveaway.winners.length ? giveaway.winners.map((id) => '<@' + id + '>').join(', ') : 'Ninguém participou desta vez.';
-    await message.edit({
-      content: '🎉 **Sorteio encerrado: ' + giveaway.prize + '**\nVencedores: ' + mentions,
-      components: giveawayComponents(giveaway, true),
-      allowedMentions: { users: giveaway.winners, parse: [] },
-    });
-    await Giveaway.updateOne({ _id: giveaway._id, announcementSentAt: null }, { $set: { announcementSentAt: new Date() } });
-  } catch { /* A following tick safely edits the same message again. */ }
-}
-
-async function closeGiveaway(client, giveaway, { reroll = false } = {}) {
-  if (!reroll && giveaway.status !== 'ending') {
-    const claimed = await Giveaway.findOneAndUpdate({ _id: giveaway._id, status: 'active' }, { $set: { status: 'ending', endingLeaseUntil: new Date(Date.now() + 60_000) } }, { returnDocument: 'after' }).lean();
-    if (!claimed) return;
-    giveaway = claimed;
-  }
-  const winners = pickWinners(giveaway.entrants || [], giveaway.winnerCount, reroll ? giveaway.winners : []);
-  const filter = reroll ? { _id: giveaway._id, status: 'ended', rerolls: giveaway.rerolls } : { _id: giveaway._id, status: 'ending' };
-  const update = reroll
-    ? { $set: { winners, announcementSentAt: null }, $inc: { rerolls: 1 } }
-    : { $set: { status: 'ended', winners, endedAt: new Date(), announcementSentAt: null, endingLeaseUntil: null } };
-  const saved = await Giveaway.findOneAndUpdate(filter, update, { returnDocument: 'after' }).lean();
-  if (saved) await announceGiveawayResult(client, saved);
-}
-
-async function processGiveaways(client, now = new Date()) {
-  for (let count = 0; count < 20; count += 1) {
-    const giveaway = await Giveaway.findOneAndUpdate({ status: 'active', endsAt: { $lte: now } }, { $set: { status: 'ending', endingLeaseUntil: new Date(now.getTime() + 60_000) } }, { sort: { endsAt: 1 }, returnDocument: 'after' }).lean();
-    if (!giveaway) break;
-    await closeGiveaway(client, giveaway);
-  }
-  for (let count = 0; count < 20; count += 1) {
-    const giveaway = await Giveaway.findOneAndUpdate({ status: 'ending', $or: [{ endingLeaseUntil: null }, { endingLeaseUntil: { $lte: now } }] }, { $set: { endingLeaseUntil: new Date(now.getTime() + 60_000) } }, { sort: { endsAt: 1 }, returnDocument: 'after' }).lean();
-    if (!giveaway) break;
-    await closeGiveaway(client, giveaway);
-  }
-  const pending = await Giveaway.find({ status: 'ended', announcementSentAt: null }).limit(20).lean();
-  for (const giveaway of pending) await announceGiveawayResult(client, giveaway);
-}
+const { closeGiveaway, processGiveaways } = require('./giveawayService');
 
 async function processPolls(client, now = new Date()) {
   const due = await CommunityPoll.find({ status: 'open', closesAt: { $lte: now } }).limit(25).lean();
@@ -135,17 +90,16 @@ async function runPersistentTasks(client) {
   running = true;
   const started = metrics.performance.now();
   try {
-    await replayPendingEconomicOperations();
-    await recoverCasinoSessions();
-    await expireCasinoSessions();
-    await processMarketListings();
-    await processTradeSessions();
-    await processAuctions();
-    await processGameRooms();
-    await processLotteries();
-    await processReminders(client);
-    await processGiveaways(client);
-    await processPolls(client);
+    const tasks = [
+      () => replayPendingEconomicOperations(), () => recoverCasinoSessions(), () => expireCasinoSessions(),
+      () => processMarketListings(), () => processTradeSessions(), () => processAuctions(),
+      () => processGameRooms(), () => processLotteries(), () => processReminders(client),
+      () => processGiveaways(client), () => processPolls(client),
+    ];
+    for (const task of tasks) {
+      try { await task(); }
+      catch (error) { require('../logger').warn('Uma tarefa persistente não foi processada (' + (error?.code || error?.name || 'erro') + ').'); }
+    }
   } catch (error) {
     require('../logger').warn('Uma tarefa persistente não foi processada (' + (error?.code || error?.name || 'erro') + ').');
   } finally {

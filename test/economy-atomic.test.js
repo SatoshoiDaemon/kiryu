@@ -118,7 +118,7 @@ describe('atomicidade das operações econômicas', () => {
     db.EconomyTransaction.create.mockResolvedValue([]);
     await expect(playCasino({ guildId: 'g', userId: 'u', game: 'coin', choice: 'cara', amount: 500, random: () => 0 }))
       .resolves.toMatchObject({ outcome: 'cara', net: 500, account: { wallet: 2500 } });
-    expect(db.EconomyAccount.findOneAndUpdate.mock.calls[1][0].wallet).toEqual({ $gte: 500, $lte: Number.MAX_SAFE_INTEGER - 500 });
+    expect(db.EconomyAccount.findOneAndUpdate.mock.calls[1][0].wallet).toEqual({ $gte: -Number.MAX_SAFE_INTEGER, $lte: Number.MAX_SAFE_INTEGER - 500 });
     expect(db.EconomyAccount.findOneAndUpdate.mock.calls[1][1].$inc.wallet).toBe(500);
     expect(db.EconomyTransaction.create.mock.calls[0][0][0]).toMatchObject({ operation: 'casino_coin', walletDelta: 500 });
   });

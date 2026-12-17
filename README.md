@@ -190,3 +190,15 @@ As demonstrações PNG de mesas e jogos, além de fixtures serializadas das inte
 ## Validação que depende de produção
 
 O ambiente de desenvolvimento não tem sessão Discord autenticada nem conexão ao MongoDB do servidor. Portanto, as interações com permissões reais, persistência no banco de produção e renderização desktop/mobile devem ser conferidas no deploy. O SDK do Blob possui validação real separada da suíte local; o Gateway tem validação descrita em `KIRYU_2.0.md`.
+
+### Sorteios automáticos
+
+Em `/config`, abra **Sorteios** para configurar o canal de publicação, o canal de premiações, a agenda, os cargos, a mensagem e o catálogo. O padrão inicia em 18/12/2026 às 12h, com encerramento às 22h no fuso `America/Sao_Paulo`. A agenda aceita vários horários e dias da semana. Uma duração em minutos substitui o horário final quando diferente de zero.
+
+O cargo obrigatório inicial é `1513947262999335085`. Cada pessoa começa com uma entrada. Os valores de benefícios representam entradas totais por cargo. Com acumulação desligada, vale o maior valor. Com acumulação ligada, os valores dos cargos são somados. Todos os cargos obrigatórios devem estar presentes. As entradas são registradas no clique e a elegibilidade é conferida novamente no encerramento.
+
+O catálogo abre com modelos desabilitados. Edite o JSON no painel, definindo `min`, `max`, `weight`, `winners`, `enabled` e `delivery`. Quantidades são por vencedor. Use `automatic` para `xp`, `fragments` e `orbs`. Para Orbes, informe em `resourceId` um dos tipos `green`, `blue`, `orange`, `red`, `black` ou `gold`. Tipos personalizados podem usar `manual`. Para entrega manual, configure também o canal de premiações. Ative os sorteios automáticos após configurar valores e canais.
+
+O agendador recupera publicações ainda dentro da janela de participação e entregas pendentes. Ocorrências cuja janela terminou durante uma indisponibilidade são ignoradas. Sorteios antigos continuam disponíveis pelo comando `/giveaway`. Sorteios com recompensas distribuídas não permitem ressorteio. A entrega manual registra a premiação no canal mesmo quando a DM falha.
+
+O canal inicial de publicação corresponde ao canal `1513948224132481095`, identificado no Discord como sorteios. Confirme as permissões de enviar mensagens e ler histórico. A ativação exige ao menos uma recompensa habilitada e, para entregas manuais, um canal de premiações.

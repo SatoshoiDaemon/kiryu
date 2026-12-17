@@ -8,9 +8,21 @@ const giveawaySchema = new mongoose.Schema({
   prize: { type: String, required: true, maxlength: 180 },
   winnerCount: { type: Number, required: true, min: 1, max: 25 },
   entrants: { type: [String], default: [] },
+  entryWeights: { type: mongoose.Schema.Types.Mixed, default: {} },
+  eligibility: { type: mongoose.Schema.Types.Mixed, default: null },
+  occurrenceKey: { type: String },
+  scheduledAt: { type: Date },
+  publishLeaseUntil: { type: Date, default: null },
+  reward: { type: mongoose.Schema.Types.Mixed, default: null },
+  title: { type: String, default: '' },
+  description: { type: String, default: '' },
+  deliveries: { type: [new mongoose.Schema({
+    userId: String, state: { type: String, default: 'pending' },
+    dmSent: { type: Boolean, default: false }, logSent: { type: Boolean, default: false },
+  }, { _id: false })], default: [] },
   endsAt: { type: Date, required: true, index: true },
   requiredRoleId: { type: String, default: '' },
-  status: { type: String, enum: ['active', 'ending', 'ended', 'cancelled'], default: 'active', index: true },
+  status: { type: String, enum: ['publishing', 'active', 'ending', 'ended', 'cancelled'], default: 'active', index: true },
   endingLeaseUntil: { type: Date, default: null },
   winners: { type: [String], default: [] },
   endedAt: { type: Date, default: null },
@@ -19,4 +31,5 @@ const giveawaySchema = new mongoose.Schema({
 }, { timestamps: true, versionKey: false });
 
 giveawaySchema.index({ guildId: 1, status: 1, endsAt: 1 });
+giveawaySchema.index({ occurrenceKey: 1 }, { unique: true, sparse: true });
 module.exports = mongoose.model('Giveaway', giveawaySchema);

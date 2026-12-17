@@ -17,6 +17,7 @@ const {
   MessageFlags,
 } = require('discord.js');
 const config = require('../config');
+const giveawayConfig = require('./giveawayConfig');
 const { getGuildConfig } = require('./xpService');
 const { getSettings } = require('./economyService');
 const { configureWork, configureDaily, configureRoleEconomy, configureOrbConversion, configureCasino, configureIncome, configureEconomy } = require('./economyAdminService');
@@ -459,7 +460,21 @@ async function showModerationSettings(interaction) {
 
 async function showGiveawaySettings(interaction) {
   const cfg = await getGuildConfig(interaction.guildId);
-  return updatePanel(interaction, { components: [container('# Sorteios\nSorteios ativos: **' + (cfg.giveaways?.enabled === false ? 'desativados' : 'ativos') + '** · duração máxima: **' + (cfg.giveaways?.maxDurationDays || 365) + ' dias** · canal de logs: ' + (cfg.giveaways?.logChannelId ? '<#' + cfg.giveaways.logChannelId + '>' : 'não configurado') + '.', [navRow(interaction), row(button('config:giveaways:toggle', cfg.giveaways?.enabled === false ? 'Ativar sorteios' : 'Desativar novos sorteios'), button('config:giveaways:limits', 'Editar duração máxima', ButtonStyle.Primary)), row(new ChannelSelectMenuBuilder().setCustomId('config:giveaways:logs').setPlaceholder('Selecionar canal de logs').setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setMinValues(1).setMaxValues(1))])], allowedMentions: { parse: [] } });
+  const g = cfg.giveaways;
+  const a = g.auto;
+  const channel = (id) => id ? '<#' + id + '>' : 'não configurado';
+  const text = '# Sorteios\nNovos sorteios · **' + (g.enabled ? 'ativos' : 'desativados') + '** · duração máxima · ' + g.maxDurationDays + ' dias'
+    + '\nAutomáticos · **' + (a.enabled ? 'ativos' : 'desativados') + '** · publicação · ' + channel(a.channelId) + ' · premiações · ' + channel(g.logChannelId)
+    + '\nHorários · ' + a.times.join(', ') + ' · dias (0–6) · ' + a.weekdays.join(', ') + ' · ' + a.timezone
+    + '\nEncerramento · ' + (a.durationMinutes ? a.durationMinutes + ' minutos após publicação' : a.closeTime) + ' · início · ' + a.startDate
+    + '\nCargos obrigatórios · ' + (a.requiredRoleIds.join(', ') || 'nenhum') + ' · benefícios · ' + (a.cumulative ? 'cumulativos' : 'maior benefício')
+    + '\nRecompensas habilitadas · ' + a.rewards.filter((r) => r.enabled).length;
+  const channels = (id, label) => row(new ChannelSelectMenuBuilder().setCustomId(id).setPlaceholder(label).setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setMinValues(1).setMaxValues(1));
+  return updatePanel(interaction, { components: [container(text, [navRow(interaction),
+    row(button('config:giveaways:toggle', g.enabled ? 'Desativar sorteios' : 'Ativar sorteios'), button('config:giveaways:auto', a.enabled ? 'Desativar automáticos' : 'Ativar automáticos'), button('config:giveaways:limits', 'Duração máxima')),
+    channels('config:giveaways:channel', 'Canal de publicação automática'), channels('config:giveaways:logs', 'Canal de premiações e logs'),
+    row(button('config:giveaways:schedule', 'Agenda'), button('config:giveaways:roles', 'Cargos e entradas'), button('config:giveaways:stack', a.cumulative ? 'Desacumular' : 'Acumular'), button('config:giveaways:catalog', 'Catálogo'), button('config:giveaways:message', 'Mensagem'))
+  ])], allowedMentions: { parse: [] } });
 }
 
 async function showTemplateSettings(interaction) {
@@ -628,6 +643,7 @@ async function handleConfigInteraction(interaction) {
     'config:xp:message', 'config:xp:voice', 'config:xp:levelup:message', 'config:rewards:conversion', 'config:casino:edit', 'config:casino:payouts',
     'config:economy:wallet', 'config:economy:market', 'config:economy:trade', 'config:trigger:create',
     'config:storage:limit', 'config:utilities:limits', 'config:moderation:limits', 'config:giveaways:limits',
+    'config:giveaways:schedule', 'config:giveaways:roles', 'config:giveaways:catalog', 'config:giveaways:message',
   ].includes(customId) || (interaction.isButton() && [
     'config:ai:prompt:edit', 'config:ai:generation:basic', 'config:ai:generation:member-limits', 'config:ai:generation:global-limits',
   ].includes(customId)) || (interaction.isButton() && (
@@ -720,6 +736,10 @@ async function handleConfigInteraction(interaction) {
       if (customId === 'config:moderation:logs') {
         const cfg = await getGuildConfig(interaction.guildId); cfg.moderation.logChannelId = value; await cfg.save();
         return showModerationSettings(interaction);
+      }
+      if (customId === 'config:giveaways:channel') {
+        const cfg = await getGuildConfig(interaction.guildId); cfg.giveaways.auto.channelId = value; await cfg.save();
+        return showGiveawaySettings(interaction);
       }
       if (customId === 'config:giveaways:logs') {
         const cfg = await getGuildConfig(interaction.guildId); cfg.giveaways.logChannelId = value; await cfg.save();
@@ -1248,6 +1268,27 @@ async function handleConfigInteraction(interaction) {
         const cfg = await getGuildConfig(interaction.guildId); cfg.moderation.warnThreshold = threshold; await cfg.save();
         return showModerationSettings(interaction);
       }
+      if (['config:modal:giveaways:schedule', 'config:modal:giveaways:roles', 'config:modal:giveaways:catalog', 'config:modal:giveaways:message'].includes(customId)) {
+        const cfg = await getGuildConfig(interaction.guildId);
+        const a = cfg.giveaways.auto;
+        const field = (name) => interaction.fields.getTextInputValue(name).trim();
+        if (customId.endsWith(':schedule')) Object.assign(a, giveawayConfig.parseSchedule({
+          times: field('times'), weekdays: field('weekdays'), closeTime: field('closeTime'), startDate: field('startDate'), title: field('title'),
+        }));
+        if (customId.endsWith(':roles')) {
+          const requiredRoleIds = giveawayConfig.roleIds(field('required'));
+          const roleEntries = giveawayConfig.parseBenefits(field('benefits'));
+          a.requiredRoleIds = requiredRoleIds; a.roleEntries = roleEntries;
+        }
+        if (customId.endsWith(':catalog')) a.rewards = giveawayConfig.parseCatalog(field('catalog'));
+        if (customId.endsWith(':message')) {
+          a.message = field('message');
+          a.durationMinutes = parseNumber(field('duration'), { min: 0, max: 1440, label: 'Duração em minutos' });
+        }
+        if (a.enabled) giveawayConfig.assertReady(a, cfg.giveaways.logChannelId);
+        await cfg.save();
+        return showGiveawaySettings(interaction);
+      }
       if (customId === 'config:modal:giveaways:limits') {
         const maxDays = parseNumber(interaction.fields.getTextInputValue('maxDays'), { min: 1, max: 3650, label: 'Duração máxima em dias' });
         const cfg = await getGuildConfig(interaction.guildId); cfg.giveaways.maxDurationDays = maxDays; await cfg.save();
@@ -1626,6 +1667,43 @@ async function handleConfigInteraction(interaction) {
       if (customId === 'config:moderation:limits') {
         const cfg = await getGuildConfig(interaction.guildId);
         await interaction.showModal(modal('config:modal:moderation:limits', 'Limite de advertências', [shortInput('threshold', 'Avisar a equipe a partir de · 0 desativa', { value: cfg.moderation?.warnThreshold || 0, maxLength: 3 })]));
+        return true;
+      }
+      if (customId === 'config:giveaways:auto' || customId === 'config:giveaways:stack') {
+        const cfg = await getGuildConfig(interaction.guildId);
+        const a = cfg.giveaways.auto;
+        if (customId.endsWith(':auto')) {
+          if (!a.enabled) giveawayConfig.assertReady(a, cfg.giveaways.logChannelId);
+          a.enabled = !a.enabled;
+        } else a.cumulative = !a.cumulative;
+        await cfg.save();
+        return showGiveawaySettings(interaction);
+      }
+      if (['config:giveaways:schedule', 'config:giveaways:roles', 'config:giveaways:catalog', 'config:giveaways:message'].includes(customId)) {
+        const cfg = await getGuildConfig(interaction.guildId);
+        const a = cfg.giveaways.auto;
+        let fields;
+        const section = customId.split(':').at(-1);
+        if (section === 'schedule') fields = [
+          shortInput('times', 'Publicações HH:mm separadas por vírgula', { value: a.times.join(','), maxLength: 200 }),
+          shortInput('weekdays', 'Dias 0=domingo a 6=sábado', { value: a.weekdays.join(','), maxLength: 20 }),
+          shortInput('closeTime', 'Encerramento HH:mm', { value: a.closeTime, maxLength: 5 }),
+          shortInput('startDate', 'Data inicial AAAA-MM-DD', { value: a.startDate, maxLength: 10 }),
+          shortInput('title', 'Título', { value: a.title, maxLength: 120 }),
+        ];
+        if (section === 'roles') fields = [
+          shortInput('required', 'IDs obrigatórios separados por vírgula', { value: a.requiredRoleIds.join(','), required: false, maxLength: 1000 }),
+          shortInput('benefits', 'Benefícios ID=entradas por linha', { value: a.roleEntries.map((r) => r.roleId + '=' + r.entries).join('\n'), paragraph: true, required: false, maxLength: 2000 }),
+        ];
+        if (section === 'catalog') fields = [shortInput('catalog', 'Catálogo JSON de recompensas', {
+          value: JSON.stringify(a.rewards.length ? a.rewards.map((r) => r.toObject ? r.toObject() : r) : giveawayConfig.rewardTemplates(), null, 1),
+          paragraph: true, maxLength: 4000,
+        })];
+        if (section === 'message') fields = [
+          shortInput('message', 'Mensagem do sorteio', { value: a.message, paragraph: true, maxLength: 1000, required: false }),
+          shortInput('duration', 'Duração em minutos · 0 usa horário final', { value: a.durationMinutes || 0, maxLength: 4 }),
+        ];
+        await interaction.showModal(modal('config:modal:giveaways:' + section, 'Configurar sorteios', fields));
         return true;
       }
       if (customId === 'config:giveaways:toggle') {

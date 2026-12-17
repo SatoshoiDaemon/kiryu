@@ -5,7 +5,8 @@ const {
   TextDisplayBuilder, TextInputBuilder, TextInputStyle, SlashCommandBuilder, MessageFlags,
   ThumbnailBuilder,
 } = require('discord.js');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
+const giveawayService = require('./giveawayService');
 const { Reminder, Giveaway, AdminAudit, GuildConfig, ManagedMessage } = require('../database');
 const { replyV2, createContainer } = require('./components');
 const { isAuthorized } = require('./permissions');
@@ -452,9 +453,14 @@ async function runGiveaway(interaction) {
     const role = interaction.options.getRole('required_role');
     const winnerCount = interaction.options.getInteger('winners') || 1;
     const prize = interaction.options.getString('prize', true).trim();
-    const placeholder = await interaction.channel.send({ embeds: [createEmbed('🎉 Sorteio · ' + prize, 'Preparando participação...')], allowedMentions: { parse: [] } });
-    const giveaway = await Giveaway.create({ guildId: interaction.guildId, channelId: interaction.channelId, messageId: placeholder.id, hostId: interaction.user.id, prize, winnerCount, endsAt, requiredRoleId: role?.id || '' });
-    await placeholder.edit({ embeds: [giveawayEmbed(giveaway)], components: giveawayComponents(giveaway), allowedMentions: { parse: [] } });
+    const eligibility = giveawayService.snapshotEligibility(cfg?.giveaways?.auto);
+    if (role?.id && !eligibility.requiredRoleIds.includes(role.id)) eligibility.requiredRoleIds.push(role.id);
+    const giveaway = await Giveaway.create({ guildId: interaction.guildId, channelId: interaction.channelId,
+      messageId: 'pending:' + randomUUID(), hostId: interaction.user.id, prize, winnerCount, endsAt,
+      requiredRoleId: role?.id || '', eligibility, title: 'Sorteio', status: 'publishing' });
+    await giveawayService.publishDraft(interaction.client, giveaway);
+    const published = await Giveaway.findById(giveaway._id).lean();
+    giveaway.messageId = published.messageId;
     await audit(interaction, 'giveaway_start', '', prize, { messageId: giveaway.messageId, winnerCount, endsAt });
     return replyV2(interaction, 'Sorteio criado. ID da mensagem: `' + giveaway.messageId + '`.', { ephemeral: true });
   }
@@ -493,27 +499,43 @@ async function editGiveawayMessage(client, giveaway, status) {
   try {
     const channel = await client.channels.fetch(giveaway.channelId);
     const message = await channel.messages.fetch(giveaway.messageId);
-    await message.edit({ embeds: [giveawayEmbed(giveaway, status)], components: giveawayComponents(giveaway, true), allowedMentions: { parse: [] } });
-  } catch { /* History and status remain persisted in MongoDB. */ }
+    await message.edit({ ...giveawayService.giveawayPayload(giveaway, { disabled: true, status }), content: null, embeds: [] });
+  } catch { /* History remains persisted in MongoDB. */ }
 }
 
 async function joinGiveaway(interaction) {
-  const messageId = interaction.customId.split(':').at(-1);
-  const giveaway = await Giveaway.findOne({ guildId: interaction.guildId, messageId, status: 'active', endsAt: { $gt: new Date() } }).lean();
-  if (!giveaway) { await interaction.reply({ content: 'Este sorteio foi encerrado.', ephemeral: true }); return true; }
-  if (giveaway.requiredRoleId && !interaction.member.roles.cache.has(giveaway.requiredRoleId)) { await interaction.reply({ content: 'Você precisa do cargo <@&' + giveaway.requiredRoleId + '> para participar.', ephemeral: true, allowedMentions: { parse: [] } }); return true; }
-  const result = await Giveaway.updateOne({ _id: giveaway._id, status: 'active', entrants: { $ne: interaction.user.id } }, { $addToSet: { entrants: interaction.user.id } });
+  const [, action, id] = interaction.customId.split(':');
+  const identity = /^[a-f0-9]{24}$/i.test(id) ? { _id: id } : { messageId: id };
+  const giveaway = await Giveaway.findOne({ ...identity, guildId: interaction.guildId, status: 'active', endsAt: { $gt: new Date() } }).lean();
+  const reply = (content) => interaction.reply({ content, ephemeral: true, allowedMentions: { parse: [] } });
+  if (!giveaway) { await reply('Este sorteio foi encerrado.'); return true; }
+  const userId = interaction.user.id;
+  const filter = { _id: giveaway._id, status: 'active', endsAt: { $gt: new Date() } };
+  let result;
+  let weight = 0;
+  if (action === 'leave') {
+    result = await Giveaway.updateOne(filter, { $pull: { entrants: userId }, $unset: { ['entryWeights.' + userId]: '' } });
+  } else {
+    const roles = await giveawayService.memberRoles(interaction.client, interaction.guildId, userId);
+    const eligibility = giveaway.eligibility || { requiredRoleIds: giveaway.requiredRoleId ? [giveaway.requiredRoleId] : [] };
+    weight = giveawayService.entriesForRoles(roles || [], eligibility);
+    if (!roles || !weight) { await reply('Você não possui os cargos obrigatórios para participar.'); return true; }
+    result = await Giveaway.updateOne({ ...filter, entrants: { $ne: userId } },
+      { $addToSet: { entrants: userId }, $set: { ['entryWeights.' + userId]: weight } });
+  }
+  await reply(action === 'leave' ? 'Participação cancelada.' : result.modifiedCount ? 'Participação registrada com ' + weight + ' entrada(s).' : 'Você já participa ou o sorteio foi encerrado.');
   if (result.modifiedCount) {
     const latest = await Giveaway.findById(giveaway._id).lean();
-    try { await interaction.message.edit({ embeds: [giveawayEmbed(latest)], allowedMentions: { parse: [] } }); } catch { /* Entry is already stored. */ }
+    if (latest?.status === 'active') {
+      try { await interaction.message.edit({ ...giveawayService.giveawayPayload(latest), content: null, embeds: [] }); } catch { /* Entry is persisted. */ }
+    }
   }
-  await interaction.reply({ content: result.modifiedCount ? 'Sua participação foi registrada.' : 'Você já está participando deste sorteio.', ephemeral: true });
   return true;
 }
 
 async function handleAdminInteraction(interaction) {
   const id = interaction.customId || '';
-  if (id.startsWith('giveaway:join:')) return joinGiveaway(interaction);
+  if (id.startsWith('giveaway:join:') || id.startsWith('giveaway:leave:')) return joinGiveaway(interaction);
   if (!id.startsWith('embed:')) return false;
   const [, token, ...parts] = id.split(':');
   const action = parts.join(':');
